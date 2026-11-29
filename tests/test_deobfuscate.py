@@ -4,6 +4,7 @@ import io
 import zlib
 from pathlib import Path
 
+from evilbox.php.pretty import pretty_php
 from evilbox.pipeline import deobfuscate
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -309,3 +310,29 @@ def test_fixture_php_eval_base64():
     assert result.language == "php"
     assert "echo" in result.text
     assert "hi" in result.text
+
+
+def test_pretty_keeps_literal_trailing_space_and_blank_lines():
+    src = """<?php
+$pass = <<<END
+secret   
+END;
+if ($_POST["k"] === $pass) {
+    eval($_POST["c"]);
+}
+$url = "http://evil.example/a   
+
+/b";
+echo 1;   
+"""
+    pretty = pretty_php(src)
+    assert "secret   \n" in pretty
+    assert "http://evil.example/a   \n\n/b" in pretty
+    assert "echo 1;   " not in pretty
+    assert "echo 1;\n" in pretty
+    blank = '<?php\n$s = "a\n\n\nb";\n'
+    assert "a\n\n\nb" in pretty_php(blank)
+    result = deobfuscate(src, language="php")
+    assert "secret   \n" in result.text
+    assert "http://evil.example/a   \\n\\n/b" in result.text or "http://evil.example/a   \n\n/b" in result.text
+    assert "eval($_POST" in result.text
