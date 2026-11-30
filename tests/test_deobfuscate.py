@@ -238,6 +238,31 @@ def test_php_string_concat_and_fold():
     assert "3" in result.text
 
 
+def test_php_interpolated_float_uses_string_cast():
+    """A whole-number float inside quotes is "8", so the call stays parseable.
+
+    PHP interpolates 8.0 as 8. Python's "8.0" makes f8.0() a syntax error, and
+    the pass is discarded, leaving the eval in place. The same spelling makes
+    '$k' === '6' look false.
+    """
+    named = "<?php $n = 8.0; eval(\"function f$n(){ echo 'LIVE'; } f$n();\");"
+    result = deobfuscate(named, language="php")
+    assert "function f8()" in result.text
+    assert "LIVE" in result.text
+    assert "eval(" not in result.text
+    assert "f8.0" not in result.text
+
+    braced = "<?php $n = 8.0; eval(\"function g{$n}(){ echo 'BRACE'; }\");"
+    braced_result = deobfuscate(braced, language="php")
+    assert "function g8()" in braced_result.text
+    assert "BRACE" in braced_result.text
+
+    compared = "<?php $k = 6.0; eval(\"if ('$k' === '6') { echo 'LIVE'; } else { echo 'DECOY'; }\");"
+    compared_result = deobfuscate(compared, language="php")
+    assert "'6' === '6'" in compared_result.text
+    assert "'6.0'" not in compared_result.text
+
+
 def test_php_rot13():
     src = "<?php eval(str_rot13('rpub \"ebg\";'));"
     result = deobfuscate(src, language="php")

@@ -1170,7 +1170,8 @@ def const_eval(node, source: str, env: FoldEnv | None = None) -> Value | None:
                     else:
                         return None
                 else:
-                    parts.append(str(val.py))
+                    # PHP string-casts the value: 8.0 becomes "8", not "8.0".
+                    parts.append(_as_php_string(val.py))
         if parts:
             return Value("".join(parts))
         raw = node_text(source, node)
