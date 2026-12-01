@@ -1,6 +1,25 @@
 from evilbox.pipeline import deobfuscate
 
 
+def test_js_template_tostring_keeps_live_branch():
+    """Template substitutions use JavaScript ToString, not Python str()."""
+    samples = [
+        'var x = (`${1.0}` === "1") ? "LIVE" : "DECOY";',
+        'var x = (`${1e309}` === "Infinity") ? "LIVE" : "DECOY";',
+        'var x = (`${1e20}` === "100000000000000000000") ? "LIVE" : "DECOY";',
+        'var x = (`${1e-7}` === "1e-7") ? "LIVE" : "DECOY";',
+        'var x = (`${["sys", "id"]}` === "sys,id") ? "LIVE" : "DECOY";',
+        'var x = (`${[1.0, null, "x"]}` === "1,,x") ? "LIVE" : "DECOY";',
+        'var x = (`${[[1, 2], 3]}` === "1,2,3") ? "LIVE" : "DECOY";',
+    ]
+    for src in samples:
+        result = deobfuscate(src, language="js")
+        assert result.parse_ok, src
+        assert "LIVE" in result.text, src
+        assert "DECOY" not in result.text, src
+        assert "Value(" not in result.text, src
+
+
 def test_js_dead_string_comparison_keeps_live_branch():
     src = """
 if ("a" === "a") {

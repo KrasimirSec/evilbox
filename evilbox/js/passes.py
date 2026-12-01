@@ -10,6 +10,7 @@ from evilbox.decode import (
     bytes_to_text,
     format_js_number,
     hex_payload_to_text,
+    js_number_to_string,
     js_quote,
     js_unescape,
     parse_js_quoted_string,
@@ -680,6 +681,51 @@ def const_eval(node, source: str, env: FoldEnv | None = None) -> Value | None:
     return None
 
 
+def _js_primitive_to_string(value: Any) -> str | None:
+    """ToString for a value that is not an object."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)):
+        return js_number_to_string(value)
+    return None
+
+
+def _js_array_to_string(items: list) -> str | None:
+    """Array.prototype.toString, which is join(',').
+
+    `null` and `undefined` elements contribute nothing. A nested array is
+    joined flat, so `[1,[2,3]]` is `1,2,3`, not a Python list repr.
+    """
+    parts: list[str] = []
+    for item in items:
+        if isinstance(item, Value):
+            if item.splice_raw:
+                return None
+            item = item.py
+        if item is None:
+            parts.append("")
+            continue
+        if isinstance(item, list):
+            text = _js_array_to_string(item)
+        else:
+            text = _js_primitive_to_string(item)
+        if text is None:
+            return None
+        parts.append(text)
+    return ",".join(parts)
+
+
+def _js_template_value(value: Any) -> str | None:
+    """ToString of one `${...}` substitution. Unknown values stay unfolded."""
+    if isinstance(value, list):
+        return _js_array_to_string(value)
+    return _js_primitive_to_string(value)
+
+
 def _eval_template(node, source: str, env: FoldEnv | None) -> Value | None:
     parts: list[str] = []
     for child in node.children:
@@ -692,12 +738,10 @@ def _eval_template(node, source: str, env: FoldEnv | None) -> Value | None:
             val = const_eval(inner, source, env)
             if val is None or val.splice_raw:
                 return None
-            if isinstance(val.py, bool):
-                parts.append("true" if val.py else "false")
-            elif val.py is None:
-                parts.append("null")
-            else:
-                parts.append(str(val.py))
+            text = _js_template_value(val.py)
+            if text is None:
+                return None
+            parts.append(text)
             continue
         raw = node_text(source, child)
         if child.type in {"string_fragment", "escape_sequence"}:
