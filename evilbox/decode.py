@@ -7,6 +7,7 @@ import binascii
 import codecs
 import hashlib
 import html
+import math
 import quopri
 import re
 import zlib
@@ -602,6 +603,55 @@ def format_js_number(value: float | int) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)
+
+
+_JS_SCI_RE = re.compile(r"^(?P<sign>-?)(?P<digits>\d+(?:\.\d+)?)e(?P<esign>[+-])(?P<exp>\d+)$")
+
+
+def js_number_to_string(value: float | int) -> str:
+    """ECMAScript Number ToString. Notation, not just the digits, has to match.
+
+    Python's `str(1.0)` is `1.0`, `str(1e20)` is `1e+20`, and `str(1e309)` is
+    `inf`. JavaScript spells those `1`, `100000000000000000000`, and `Infinity`.
+    A template compared against the JS spelling then keeps the other branch.
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "Infinity" if value > 0 else "-Infinity"
+    if value == 0:
+        return "0"
+    text = repr(value)
+    if text.endswith(".0"):
+        text = text[:-2]
+    match = _JS_SCI_RE.match(text)
+    if match is None:
+        return text
+    sign = match.group("sign")
+    digits = match.group("digits").replace(".", "")
+    exp = int(match.group("exp"))
+    if match.group("esign") == "-":
+        exp = -exp
+    # Python's shortest repr already has the right digits. JS uses plain
+    # decimal when the exponent is in [-6, 20] and never zero-pads the
+    # scientific exponent (`1e-7`, not `1e-07`).
+    if -6 <= exp <= 20:
+        if exp >= 0:
+            if len(digits) <= exp + 1:
+                body = digits + "0" * (exp + 1 - len(digits))
+            else:
+                body = digits[: exp + 1] + "." + digits[exp + 1 :]
+        else:
+            body = "0." + ("0" * (-exp - 1)) + digits
+    else:
+        frac = digits[1:]
+        body = digits[0] + (("." + frac) if frac else "")
+        body = f"{body}e{exp:+d}"
+    return sign + body
 
 
 def xor_bytes(data: bytes, key: bytes) -> bytes | None:
