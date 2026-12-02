@@ -134,6 +134,69 @@ def test_api_decode_plain_text_body(web_url):
     assert data["report"]["sample"]["path"] == "add.php"
 
 
+def _php_byte_ord_sample() -> bytes:
+    """PHP bytes C3 A9 are the UTF-8 encoding of U+00E9.
+
+    ord() of the first byte is 195. XOR 138 yields 'I', so the eval runs
+    echo 'LIVE'. Read as UTF-8, the same call is ord('é') == 233 and the
+    spliced command is echo 'LcVE'.
+    """
+    return (
+        b"<?php $k='"
+        + bytes([0xC3, 0xA9])
+        + b"'; eval('echo \\'L'.chr(ord($k)^138).'VE\\';');"
+    )
+
+
+def test_api_decode_php_upload_keeps_bytes(web_url):
+    body = _php_byte_ord_sample()
+    status, data = _post(
+        web_url,
+        body,
+        content_type="text/plain",
+        query="?lang=php&filename=packed.php",
+    )
+    assert status == 200, data
+    assert "echo 'LIVE'" in data["decoded"]
+    assert "LcVE" not in data["decoded"]
+    assert "ord(" not in data["decoded"]
+
+
+def test_api_decode_php_multipart_keeps_bytes(web_url):
+    boundary = "----EvilboxByteBoundary"
+    sample = _php_byte_ord_sample()
+    body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="lang"\r\n'
+        "\r\n"
+        "php\r\n"
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="packed.php"\r\n'
+        "Content-Type: application/octet-stream\r\n"
+        "\r\n"
+    ).encode("utf-8") + sample + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    status, data = _post(
+        web_url,
+        body,
+        content_type=f"multipart/form-data; boundary={boundary}",
+    )
+    assert status == 200, data
+    assert "echo 'LIVE'" in data["decoded"]
+    assert "LcVE" not in data["decoded"]
+
+
+def test_api_decode_js_upload_stays_utf8(web_url):
+    body = "var x = \"caf\u00e9\";\n".encode("utf-8")
+    status, data = _post(
+        web_url,
+        body,
+        content_type="text/plain",
+        query="?lang=js&filename=packed.js",
+    )
+    assert status == 200, data
+    assert "caf\u00e9" in data["decoded"]
+
+
 def test_api_decode_multipart_file(web_url):
     boundary = "----EvilboxTestBoundary"
     source = 'var x = "a" + "b";\n'
