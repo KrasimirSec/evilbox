@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from evilbox.detect import PHP_EXTS
 from evilbox.pipeline import deobfuscate
 from evilbox.report import build_report, dump_json
 
@@ -114,7 +115,7 @@ def decode_payload(
         raise WebError("source must be a string")
     if not source.strip():
         raise WebError("paste or upload a JavaScript or PHP sample")
-    size = len(source.encode("utf-8"))
+    size = _sample_size(source)
     if size > MAX_BYTES:
         raise WebError(f"sample is too large (max {MAX_BYTES} bytes)", 413)
     try:
@@ -138,6 +139,38 @@ def decode_payload(
         "report": report,
         "layers": layers,
     }
+
+
+def _sample_size(source: str) -> int:
+    """Byte length of a sample. PHP payloads are bytes, so U+00FF counts as one."""
+    try:
+        return len(source.encode("latin-1"))
+    except UnicodeEncodeError:
+        return len(source.encode("utf-8"))
+
+
+def _is_php_upload(lang: str, filename: str | None) -> bool:
+    if lang == "php":
+        return True
+    if not filename:
+        return False
+    return Path(str(filename)).suffix.lower() in PHP_EXTS
+
+
+def _decode_upload_bytes(data: bytes, *, lang: str, filename: str | None) -> str:
+    """Decode an uploaded body the way the CLI reads a file.
+
+    PHP source is a byte string. UTF-8 would merge C3 A9 into U+00E9, and
+    `ord` of that character is 233 instead of 195, so a later `eval` splices
+    a different command. Invalid UTF-8 in a JS upload falls back to latin-1
+    instead of inserting U+FFFD.
+    """
+    if _is_php_upload(lang, filename):
+        return data.decode("latin-1")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
 
 
 def _safe_filename(name: str | None) -> str | None:
@@ -202,31 +235,39 @@ def _parse_request(content_type: str, body: bytes, query: dict[str, list[str]]) 
 
     if ctype.startswith("multipart/"):
         fields = _parse_multipart(content_type, body)
-        source = ""
+
+        def field_text(name: str) -> str:
+            raw = fields[name][1]
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return raw.decode("latin-1")
+
         file_name = filename
-        if "source" in fields:
-            source = fields["source"][1]
-        if "file" in fields:
-            fname, text = fields["file"]
-            if not source:
-                source = text
-            file_name = file_name or fname
         if "lang" in fields and fields["lang"][1]:
-            lang = fields["lang"][1]
+            lang = field_text("lang") or lang
         if "filename" in fields and fields["filename"][1]:
-            file_name = fields["filename"][1]
+            file_name = field_text("filename") or file_name
         if "max_passes" in fields and fields["max_passes"][1]:
-            max_passes = fields["max_passes"][1]
+            max_passes = field_text("max_passes") or max_passes
+        source = ""
+        if "source" in fields:
+            source = _decode_upload_bytes(fields["source"][1], lang=lang, filename=file_name)
+        if "file" in fields:
+            fname, data = fields["file"]
+            if not source:
+                source = _decode_upload_bytes(data, lang=lang, filename=fname or file_name)
+            file_name = file_name or fname
         return {"source": source, "lang": lang, "filename": file_name, "max_passes": max_passes}
 
-    source = body.decode("utf-8", errors="replace")
+    source = _decode_upload_bytes(body, lang=lang, filename=filename)
     return {"source": source, "lang": lang, "filename": filename, "max_passes": max_passes}
 
 
-def _parse_multipart(content_type: str, body: bytes) -> dict[str, tuple[str | None, str]]:
+def _parse_multipart(content_type: str, body: bytes) -> dict[str, tuple[str | None, bytes]]:
     header = f"Content-Type: {content_type}\r\n\r\n".encode("utf-8")
     msg = BytesParser(policy=HTTP_POLICY).parsebytes(header + body)
-    out: dict[str, tuple[str | None, str]] = {}
+    out: dict[str, tuple[str | None, bytes]] = {}
     if not msg.is_multipart():
         return out
     for part in msg.iter_parts():
@@ -235,11 +276,14 @@ def _parse_multipart(content_type: str, body: bytes) -> dict[str, tuple[str | No
             continue
         filename = part.get_filename()
         payload = part.get_payload(decode=True)
-        if isinstance(payload, bytes):
-            text = payload.decode("utf-8", errors="replace")
-        else:
-            text = str(part.get_content())
-        out[str(name)] = (filename, text)
+        if isinstance(payload, str):
+            try:
+                payload = payload.encode("latin-1")
+            except UnicodeEncodeError:
+                payload = payload.encode("utf-8")
+        elif not isinstance(payload, bytes):
+            payload = str(part.get_content()).encode("utf-8")
+        out[str(name)] = (filename, payload)
     return out
 
 
