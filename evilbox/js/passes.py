@@ -234,6 +234,13 @@ def collect_env(tree, source: str) -> FoldEnv:
                 name = node_text(source, left)
                 key = env.key(left, name)
                 assign_count[key] = assign_count.get(key, 0) + 1
+        elif node.type == "update_expression":
+            # `n++` / `--n` writes n. A single initializer is not a constant after that.
+            arg = node.child_by_field_name("argument")
+            if arg is not None and arg.type == "identifier":
+                name = node_text(source, arg)
+                key = env.key(arg, name)
+                assign_count[key] = assign_count.get(key, 0) + 1
 
     for node in walk(tree.root_node):
         if node.type != "variable_declarator":

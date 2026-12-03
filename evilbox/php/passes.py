@@ -513,11 +513,24 @@ def collect_env(tree, source: str) -> FoldEnv:
     nodes = [
         node
         for node in walk(tree.root_node)
-        if node.type in {"assignment_expression", "augmented_assignment_expression"}
+        if node.type in {
+            "assignment_expression",
+            "augmented_assignment_expression",
+            "update_expression",
+        }
     ]
     nodes.sort(key=lambda node: node.start_byte)
 
     for node in nodes:
+        if node.type == "update_expression":
+            # `$n++` / `++$n` changes $n. Later reads must not keep the previous value.
+            target = node.child_by_field_name("argument")
+            if target is None or target.type != "variable_name":
+                continue
+            name = node_text(source, target).lstrip("$")
+            env.record(node, name, None, True)
+            env.drop(target, name)
+            continue
         left = node.child_by_field_name("left")
         right = node.child_by_field_name("right")
         if left is None or right is None or left.type != "variable_name":
