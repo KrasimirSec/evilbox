@@ -12,6 +12,59 @@ from evilbox.pipeline import deobfuscate
 from evilbox.signature import STRING_LIT_RE, extract_surface
 
 
+def test_js_increment_is_not_folded_into_eval():
+    src = "var n = 100;\nn++;\nvar code = String.fromCharCode(n) + \"val('PAYLOAD')\";\neval(code);\n"
+    result = deobfuscate(src, language="js")
+    assert "dval" not in result.text
+    assert "fromCharCode(n)" in result.text.replace(" ", "")
+    assert "PAYLOAD" in result.text
+    assert "eval(code)" in result.text.replace(" ", "")
+
+
+def test_js_decrement_is_not_folded_into_eval():
+    src = "var n = 102;\nn--;\neval(String.fromCharCode(n) + \"val(1)\");\n"
+    result = deobfuscate(src, language="js")
+    assert "fval" not in result.text
+    assert "fromCharCode(n)" in result.text.replace(" ", "")
+
+
+def test_js_other_increment_does_not_block_char_fold():
+    src = "var n = 101;\nvar m = 1;\nm++;\neval(String.fromCharCode(n));\n"
+    result = deobfuscate(src, language="js")
+    assert "fromCharCode" not in result.text
+    assert result.text.rstrip().endswith("e;")
+
+
+def test_php_increment_is_not_folded_into_eval():
+    src = "<?php $n = 100; $n++; $k = chr($n); eval($k.\"val('PAYLOAD')\");"
+    result = deobfuscate(src, language="php")
+    assert "dval" not in result.text
+    assert "chr($n)" in result.text.replace(" ", "")
+    assert "PAYLOAD" in result.text
+
+
+def test_php_preincrement_is_not_folded_into_eval():
+    src = "<?php $n = 100; ++$n; eval(chr($n).\"val('PAYLOAD')\");"
+    result = deobfuscate(src, language="php")
+    flat = result.text.replace(" ", "")
+    assert "dval" not in result.text
+    assert "chr($n)" in flat
+    assert "eval(chr($n)" in flat
+
+
+def test_php_use_before_increment_still_folds():
+    src = "<?php $n = 101; eval(chr($n).\"val(1)\"); $n++;"
+    result = deobfuscate(src, language="php")
+    assert "eval(1)" in result.text.replace(" ", "")
+
+
+def test_php_assignment_after_increment_folds_the_new_value():
+    src = "<?php $n = 100; $n++; $n = 101; eval(chr($n).\"val(1)\");"
+    result = deobfuscate(src, language="php")
+    assert "eval(1)" in result.text.replace(" ", "")
+    assert "dval" not in result.text
+
+
 def test_php_reassignment_is_not_folded():
     src = "<?php $a='base64_decode'; echo $a('aGVsbG8='); $a='strrev';"
     result = deobfuscate(src, language="php")
