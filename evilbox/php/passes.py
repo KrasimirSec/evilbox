@@ -479,7 +479,9 @@ def transform_php(
         env.php_version = php_version
         env.path = path
         env.original = original if original is not None else source
-        replacements: list[tuple[int, int, str]] = list(_concat_collapse_replacements(source, env, php_quote))
+        replacements: list[tuple[int, int, str]] = list(
+            _concat_collapse_replacements(source, env, php_quote, tree)
+        )
         replacements.extend(_xor_loop_replacements(tree, source, env))
         for node in walk(tree.root_node):
             rendered = _render_if_simplified(node, source, env)
@@ -846,17 +848,38 @@ def _tainted_php_names(tree, source: str) -> set[str | ScopeKey]:
     return names
 
 
-def _concat_collapse_replacements(source: str, env: FoldEnv, quote_fn) -> list[tuple[int, int, str]]:
+def _php_gap_reads(tree, source: str, name: str, start: int, end: int, covered: list[tuple[int, int]]) -> bool:
+    """True when `$name` is read after the first assignment and before the last `.=`."""
+    if end <= start:
+        return False
+    for node in walk(tree.root_node):
+        if node.type != "variable_name":
+            continue
+        if node.start_byte < start or node.start_byte >= end:
+            continue
+        if any(span_start <= node.start_byte < span_end for span_start, span_end in covered):
+            continue
+        if node_text(source, node).lstrip("$") == name:
+            return True
+    return False
+
+
+def _concat_collapse_replacements(source: str, env: FoldEnv, quote_fn, tree) -> list[tuple[int, int, str]]:
     out: list[tuple[int, int, str]] = []
-    for name, extras in env.concat_extra.items():
+    for key, extras in env.concat_extra.items():
         if not extras:
             continue
-        val = env.scalars.get(name)
+        val = env.scalars.get(key)
         if val is None or not isinstance(val.py, str):
             continue
-        rhs = env.concat_rhs.get(name)
-        if rhs is not None:
-            out.append((rhs.start_byte, rhs.end_byte, quote_fn(val.py)))
+        rhs = env.concat_rhs.get(key)
+        spans = env.assignment_spans.get(key) or []
+        if rhs is None or len(spans) < 2:
+            continue
+        # `$fn = $s` between `$s = "system"` and `$s .= "_noop"` must keep seeing "system".
+        if _php_gap_reads(tree, source, key[1], spans[0][1], spans[-1][0], spans[1:-1]):
+            continue
+        out.append((rhs.start_byte, rhs.end_byte, quote_fn(val.py)))
         for extra in extras:
             start, end = stmt_span(source, extra)
             out.append((start, end, ""))

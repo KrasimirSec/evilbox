@@ -134,6 +134,9 @@ class FoldEnv:
     decoders: dict[str, DecoderInfo] = field(default_factory=dict)
     concat_rhs: dict[ScopeKey, object] = field(default_factory=dict)
     concat_extra: dict[ScopeKey, list] = field(default_factory=dict)
+    # (end_byte, value) after the initializer and each later +=, in source order.
+    # scalars holds the final string; folds before the last += must not see it.
+    concat_history: dict[ScopeKey, list[tuple[int, Value]]] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
     def key(self, node, name: str) -> ScopeKey:
@@ -196,7 +199,9 @@ def transform_js(source: str) -> tuple[str, list[str]]:
 def _fold_js(source: str) -> tuple[str, list[str]]:
     tree = parse_js(source)
     env = collect_env(tree, source)
-    replacements: list[tuple[int, int, str]] = list(_concat_collapse_replacements(source, env, js_quote))
+    replacements: list[tuple[int, int, str]] = list(
+        _concat_collapse_replacements(source, env, js_quote, tree)
+    )
     for node in walk(tree.root_node):
         rendered = _render_if_simplified(node, source, env)
         if rendered is None:
@@ -286,14 +291,22 @@ def collect_env(tree, source: str) -> FoldEnv:
             env.scalars.pop(key, None)
             env.concat_rhs.pop(key, None)
             env.concat_extra.pop(key, None)
+            env.concat_history.pop(key, None)
             continue
         prev = env.scalars.get(key)
         item = const_eval(right, source, env)
         if prev is not None and item is not None and isinstance(prev.py, str) and isinstance(item.py, str):
-            env.scalars[key] = Value(prev.py + item.py)
+            if key not in env.concat_history:
+                rhs = env.concat_rhs.get(key)
+                init_end = rhs.end_byte if rhs is not None else 0
+                env.concat_history[key] = [(init_end, prev)]
+            combined = Value(prev.py + item.py)
+            env.concat_history[key].append((node.end_byte, combined))
+            env.scalars[key] = combined
             env.concat_extra.setdefault(key, []).append(node)
         elif key in env.scalars and (item is None or not isinstance(item.py, str)):
             env.scalars.pop(key, None)
+            env.concat_history.pop(key, None)
 
     _collect_array_functions(tree, source, env)
     _rotate_string_arrays(tree, source, env)
@@ -301,17 +314,58 @@ def collect_env(tree, source: str) -> FoldEnv:
     return env
 
 
-def _concat_collapse_replacements(source: str, env: FoldEnv, quote_fn) -> list[tuple[int, int, str]]:
+_JS_STMT_TYPES = frozenset(
+    {
+        "expression_statement",
+        "lexical_declaration",
+        "variable_declaration",
+        "return_statement",
+        "export_statement",
+    }
+)
+_JS_READ_TYPES = frozenset({"identifier", "shorthand_property_identifier"})
+
+
+def _js_statement_span(source: str, node) -> tuple[int, int]:
+    cur = node
+    while cur.parent is not None and cur.type not in _JS_STMT_TYPES:
+        cur = cur.parent
+    return stmt_span(source, cur)
+
+
+def _js_gap_reads(tree, source: str, name: str, start: int, end: int, covered: list[tuple[int, int]]) -> bool:
+    """True when `name` is read after the initializer and before the last +=."""
+    if end <= start:
+        return False
+    for node in walk(tree.root_node):
+        if node.type not in _JS_READ_TYPES:
+            continue
+        if node.start_byte < start or node.start_byte >= end:
+            continue
+        if any(span_start <= node.start_byte < span_end for span_start, span_end in covered):
+            continue
+        if node_text(source, node) == name:
+            return True
+    return False
+
+
+def _concat_collapse_replacements(source: str, env: FoldEnv, quote_fn, tree) -> list[tuple[int, int, str]]:
     out: list[tuple[int, int, str]] = []
-    for name, extras in env.concat_extra.items():
+    for key, extras in env.concat_extra.items():
         if not extras:
             continue
-        val = env.scalars.get(name)
+        val = env.scalars.get(key)
         if val is None or not isinstance(val.py, str):
             continue
-        rhs = env.concat_rhs.get(name)
-        if rhs is not None:
-            out.append((rhs.start_byte, rhs.end_byte, quote_fn(val.py)))
+        rhs = env.concat_rhs.get(key)
+        if rhs is None:
+            continue
+        spans = [_js_statement_span(source, extra) for extra in extras]
+        # A read between the initializer and the last += still needs the prefix.
+        # Rewriting the initializer to the final string would change that read.
+        if _js_gap_reads(tree, source, key[1], rhs.end_byte, spans[-1][0], spans[:-1]):
+            continue
+        out.append((rhs.start_byte, rhs.end_byte, quote_fn(val.py)))
         for extra in extras:
             start, end = stmt_span(source, extra)
             out.append((start, end, ""))
@@ -653,7 +707,17 @@ def const_eval(node, source: str, env: FoldEnv | None = None) -> Value | None:
         return Value(None)
     if t == "identifier" and env is not None:
         name = node_text(source, node)
-        return env.scalars.get(env.key(node, name))
+        key = env.key(node, name)
+        history = env.concat_history.get(key)
+        if history:
+            chosen = None
+            for end, val in history:
+                if end <= node.start_byte:
+                    chosen = val
+                else:
+                    break
+            return chosen
+        return env.scalars.get(key)
     if t == "parenthesized_expression":
         inner = node.named_children[0] if node.named_children else None
         return const_eval(inner, source, env) if inner is not None else None
