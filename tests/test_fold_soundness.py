@@ -43,6 +43,41 @@ def test_js_loop_concat_is_not_collapsed():
     assert "console.log(\"ab\")" not in result.text
 
 
+def test_js_concat_before_append_keeps_the_prefix():
+    src = 'var a = "ev";\neval(a + "al(\'live\')");\na += "il";\n'
+    result = deobfuscate(src, language="js")
+    assert "evilal" not in result.text
+    assert "live" in result.text
+
+
+def test_js_unfolder_read_keeps_the_concat_prefix():
+    src = 'var s = "live";\nvar flag = s;\ns += "X";\n'
+    result = deobfuscate(src, language="js")
+    assert "liveX" not in result.text
+    assert "+=" in result.text
+
+
+def test_js_concat_before_append_keeps_the_live_branch():
+    src = 'var s = "live";\nif ((s + "") === "live") { keep(); } else { drop(); }\ns += "X";\n'
+    result = deobfuscate(src, language="js")
+    assert "keep" in result.text
+    assert "drop" not in result.text
+
+
+def test_js_concat_after_append_still_folds():
+    src = 'var part = "fr";\npart += "omCharCode";\nString[part](72);\n'
+    result = deobfuscate(src, language="js")
+    assert '"H"' in result.text or "'H'" in result.text
+
+
+def test_php_concat_before_append_keeps_the_prefix():
+    src = '<?php\n$s = "system";\n$fn = $s;\n$s .= "_noop";\n$fn("id");\n'
+    result = deobfuscate(src, language="php")
+    assert "system_noop" not in result.text
+    assert "system" in result.text
+    assert ".=" in result.text.replace(" ", "")
+
+
 def test_unterminated_quote_does_not_hang():
     blob = "'" + ("\\" * 60)
     started = time.perf_counter()
