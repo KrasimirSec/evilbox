@@ -43,6 +43,53 @@ def test_js_loop_concat_is_not_collapsed():
     assert "console.log(\"ab\")" not in result.text
 
 
+def test_js_minus_assign_does_not_splice_pre_update_char():
+    # 101 - 1 is 'd', so the call is dval. Folding the initializer yields eval.
+    src = "var n = 101;\nn -= 1;\neval(String.fromCharCode(n) + \"val('PAYLOAD')\");\n"
+    result = deobfuscate(src, language="js")
+    assert "eval(" in result.text
+    assert "fromCharCode" in result.text
+
+
+def test_js_minus_assign_does_not_drop_the_live_branch():
+    src = 'var n = 1;\nn -= 1;\nif ((n + "") === "0") { live(); } else { decoy(); }\n'
+    result = deobfuscate(src, language="js")
+    assert "live()" in result.text
+    assert "decoy()" in result.text
+
+
+def test_js_multiply_assign_does_not_splice_a_different_operator():
+    # 33 * 2 is 'B'. Folding 33 yields '!', which is a different program.
+    src = "var n = 33;\nn *= 2;\neval(String.fromCharCode(n) + \"val('PAYLOAD')\");\n"
+    result = deobfuscate(src, language="js")
+    assert "!val" not in result.text
+    assert "fromCharCode" in result.text
+
+
+def test_js_array_plus_assign_does_not_keep_old_elements():
+    src = 'var a = ["l", "ive"];\na += "";\neval(a[0] + a[1]);\n'
+    result = deobfuscate(src, language="js")
+    assert "live" not in result.text
+    assert "a[0]" in result.text
+
+
+def test_js_string_plus_assign_still_folds_when_unread_until_the_end():
+    src = 'var s = "hel";\ns += "lo";\neval(s);\n'
+    result = deobfuscate(src, language="js")
+    assert "hello" in result.text
+
+
+def test_js_stale_augment_does_not_discard_later_folds():
+    src = (
+        "var n = 50;\nn *= 2;\n"
+        "eval(String.fromCharCode(n) + \"val('PAYLOAD')\");\n"
+        "var z = String.fromCharCode(72, 105);\n"
+    )
+    result = deobfuscate(src, language="js")
+    assert "Hi" in result.text
+    assert "fromCharCode(n)" in result.text.replace(" ", "")
+
+
 def test_unterminated_quote_does_not_hang():
     blob = "'" + ("\\" * 60)
     started = time.perf_counter()

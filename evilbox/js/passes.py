@@ -271,6 +271,15 @@ def collect_env(tree, source: str) -> FoldEnv:
             env.concat_rhs[key] = value
             env.concat_extra[key] = []
 
+    def drop_binding(key: ScopeKey) -> None:
+        # Any write that is not a straight string append changes the value.
+        # -=, *=, |=, and array += "" are writes; keeping the initializer
+        # splices the pre-update character or element into eval.
+        env.scalars.pop(key, None)
+        env.arrays.pop(key, None)
+        env.concat_rhs.pop(key, None)
+        env.concat_extra.pop(key, None)
+
     for node in walk(tree.root_node):
         if node.type != "augmented_assignment_expression":
             continue
@@ -278,22 +287,26 @@ def collect_env(tree, source: str) -> FoldEnv:
         right = node.child_by_field_name("right")
         op_node = node.child_by_field_name("operator")
         op = op_node.type if op_node is not None else ""
-        if left is None or right is None or left.type != "identifier" or op != "+=":
+        if left is None or left.type != "identifier":
             continue
         name = node_text(source, left)
         key = env.key(left, name)
-        if inside_loop(node) or inside_branch(node) or assign_count.get(key, 0) != 1:
-            env.scalars.pop(key, None)
-            env.concat_rhs.pop(key, None)
-            env.concat_extra.pop(key, None)
+        if (
+            op != "+="
+            or right is None
+            or inside_loop(node)
+            or inside_branch(node)
+            or assign_count.get(key, 0) != 1
+        ):
+            drop_binding(key)
             continue
         prev = env.scalars.get(key)
         item = const_eval(right, source, env)
         if prev is not None and item is not None and isinstance(prev.py, str) and isinstance(item.py, str):
             env.scalars[key] = Value(prev.py + item.py)
             env.concat_extra.setdefault(key, []).append(node)
-        elif key in env.scalars and (item is None or not isinstance(item.py, str)):
-            env.scalars.pop(key, None)
+        else:
+            drop_binding(key)
 
     _collect_array_functions(tree, source, env)
     _rotate_string_arrays(tree, source, env)
