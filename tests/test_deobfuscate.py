@@ -63,6 +63,24 @@ def test_php_eval_base64():
     assert "eval" not in result.text
 
 
+def test_php_open_tag_case_and_short_tags_unpack():
+    """Auto-detect must keep these on the PHP path. As JS, the tag is split and the payload stays packed."""
+    inner = 'echo "hi";'
+    b64 = base64.b64encode(inner.encode()).decode()
+    for src in (
+        f"<?PHP eval(base64_decode('{b64}'));",
+        f"<?eval(base64_decode('{b64}'));",
+        f"<?\neval(base64_decode('{b64}'));",
+        f"<?@eval(base64_decode('{b64}'));",
+    ):
+        result = deobfuscate(src)
+        assert result.language == "php"
+        assert "echo" in result.text
+        assert "hi" in result.text
+        assert "base64_decode" not in result.text
+        assert "< ?" not in result.text
+
+
 def _gzinflate_b64(payload: str) -> str:
     compressor = zlib.compressobj(wbits=-15)
     raw = compressor.compress(payload.encode("latin-1")) + compressor.flush()
