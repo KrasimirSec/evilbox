@@ -49,6 +49,19 @@ def test_js_string_index():
     assert '"b"' in result.text or "'b'" in result.text
 
 
+def test_js_negative_string_index_is_not_the_last_character():
+    """JavaScript `s[-1]` is undefined, so a comparison must not keep the last-character branch."""
+    direct = deobfuscate('var x = "abcd"[-1];', language="js")
+    assert '"d"' not in direct.text
+    assert "[-1]" in direct.text
+
+    src = 'var k = "ABC"; var i = -1; eval(k[i] === "C" ? "live()" : "decoy()");'
+    result = deobfuscate(src, language="js")
+    assert "decoy()" in result.text
+    assert "k[i]" in result.text
+    assert "live();" not in result.text
+
+
 def test_js_function_constructor():
     src = 'Function("console.log(1)");'
     result = deobfuscate(src, language="js")

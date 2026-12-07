@@ -742,10 +742,10 @@ def _eval_subscript(node, source: str, env: FoldEnv | None) -> Value | None:
         return elems[idx]
     recv = const_eval(obj, source, env)
     if recv is not None and isinstance(recv.py, str):
-        if idx < 0:
-            idx += len(recv.py)
-        if 0 <= idx < len(recv.py):
-            return Value(recv.py[idx])
+        # JavaScript string[i] is undefined when i is negative or past the end.
+        if idx < 0 or idx >= len(recv.py):
+            return None
+        return Value(recv.py[idx])
     if recv is not None and isinstance(recv.py, list):
         if 0 <= idx < len(recv.py):
             item = recv.py[idx]
