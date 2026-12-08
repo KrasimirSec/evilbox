@@ -1611,10 +1611,19 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
         repls = as_list(values[1])
         if searches is None or repls is None:
             return None
+        # A string replacement is reused for every search. A replacement array
+        # that runs out of elements replaces the rest with "", including when
+        # the array is empty. Reusing the last element splices a different call.
+        replace_is_array = isinstance(values[1].py, list)
         out = subject
         flags = re.I if name == "str_ireplace" else 0
         for index, search in enumerate(searches):
-            repl = repls[index] if index < len(repls) else repls[-1]
+            if index < len(repls):
+                repl = repls[index]
+            elif not replace_is_array and repls:
+                repl = repls[0]
+            else:
+                repl = ""
             if name == "str_ireplace":
                 out = re.compile(re.escape(search), flags).sub(lambda _m, r=repl: r, out)
             else:
