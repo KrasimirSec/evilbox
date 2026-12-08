@@ -139,6 +139,34 @@ def test_php_str_replace_and_implode():
     assert "hi" in result.text
 
 
+def test_php_str_replace_short_array_leaves_the_rest_empty():
+    """A short replacement array fills the rest with "", so the call PHP runs is kept."""
+    src = """<?php $fn = str_replace(array('#', 'X'), array('eval'), '#X'); $fn('echo "live";');"""
+    result = deobfuscate(src, language="php")
+    assert "evaleval" not in result.text
+    assert "echo 'live'" in result.text
+    assert "$fn('echo" not in result.text
+
+
+def test_php_str_ireplace_short_array_leaves_the_rest_empty():
+    src = """<?php $fn = str_ireplace(array('#', 'X'), array('eval'), '#X'); $fn('echo "q";');"""
+    result = deobfuscate(src, language="php")
+    assert "evaleval" not in result.text
+    assert "echo 'q'" in result.text
+
+
+def test_php_str_replace_empty_array_does_not_abort():
+    src = """<?php eval(str_replace(array('#'), array(), '#echo "z";'));"""
+    result = deobfuscate(src, language="php")
+    assert "echo 'z'" in result.text
+
+
+def test_php_str_replace_string_replacement_applies_to_every_search():
+    src = "<?php $x = str_replace(array('a', 'b'), 'X', 'ab');"
+    result = deobfuscate(src, language="php")
+    assert "$x = 'XX'" in result.text
+
+
 def test_php_sprintf_substr():
     src = "<?php $x = sprintf('%s%s', 'ab', 'cd'); $y = substr('hello', 1, 3);"
     result = deobfuscate(src, language="php")
