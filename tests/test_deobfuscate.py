@@ -63,6 +63,29 @@ def test_php_eval_base64():
     assert "eval" not in result.text
 
 
+def test_php_uppercase_open_tag_unpacks():
+    """`<?PHP` is an open tag. Stripping only `<?` leaves `PHP echo`, which does not parse."""
+    for inner in ("<?PHP echo 'LIVE';", "<?Php\necho 'LIVE';", "<?PHP echo 'LIVE'; ?>"):
+        b64 = base64.b64encode(inner.encode()).decode()
+        src = f"<?php eval(base64_decode('{b64}'));"
+        result = deobfuscate(src, language="php")
+        assert result.parse_ok, result.text
+        assert "LIVE" in result.text
+        assert "echo" in result.text
+        assert "PHP echo" not in result.text
+        assert "Php\necho" not in result.text
+        assert "base64_decode" not in result.text
+
+
+def test_glued_php_open_tag_is_not_stripped_as_php():
+    """`<?phpecho` is not the `<?php` tag, so the fold must not invent `echo`."""
+    inner = "<?phpecho 'NO';"
+    b64 = base64.b64encode(inner.encode()).decode()
+    src = f"<?php eval(base64_decode('{b64}'));"
+    result = deobfuscate(src, language="php")
+    assert "<?phpecho 'NO'" in result.text
+
+
 def _gzinflate_b64(payload: str) -> str:
     compressor = zlib.compressobj(wbits=-15)
     raw = compressor.compress(payload.encode("latin-1")) + compressor.flush()
