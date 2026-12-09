@@ -1012,15 +1012,19 @@ def _dead_payload_replacements(source: str, env: FoldEnv) -> list[tuple[int, int
 
 
 def _strip_php_tags(code: str) -> str:
+    """Remove one leading open tag and a trailing close tag from a spliced payload.
+
+    `<?php` is case-insensitive and is not a tag when it is glued to a name
+    (`<?phpecho`). Short tags (`<?`, `<?=`) are still removed.
+    """
     stripped = code.strip()
     if stripped.startswith("?>"):
         stripped = stripped[2:].lstrip()
-    if stripped.startswith("<?php"):
-        stripped = stripped[5:]
-    elif stripped.startswith("<?="):
+    tag = php_open_tag_length(stripped, 0)
+    if tag == 3:
         stripped = "echo " + stripped[3:]
-    elif stripped.startswith("<?"):
-        stripped = stripped[2:]
+    elif tag:
+        stripped = stripped[tag:]
     if stripped.endswith("?>"):
         stripped = stripped[:-2]
     return stripped.strip()
