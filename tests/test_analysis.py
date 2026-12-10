@@ -39,6 +39,49 @@ def test_php_preg_replace_e():
     src = '<?php preg_replace("/.*/e", "echo \\"preg\\";", "x");'
     result = deobfuscate(src, language="php")
     assert "preg" in result.text
+    assert "preg_replace" not in result.text
+
+
+def test_php_preg_replace_e_backreference_is_evaluated():
+    src = r"""<?php preg_replace("/(.*)/e", "\\1", "echo 'LIVE';");"""
+    result = deobfuscate(src, language="php")
+    assert "echo 'LIVE';" in result.text
+    assert "preg_replace" not in result.text
+
+
+def test_php_preg_replace_e_substitutes_whole_match():
+    src = r"""<?php preg_replace("/id/e", "system('\\0');", "id");"""
+    result = deobfuscate(src, language="php")
+    assert "system('id')" in result.text
+    assert "\\0" not in result.text
+
+
+def test_php_preg_replace_e_group_order():
+    src = r"""<?php preg_replace("/(a)(b)/e", "\\2\\1;", "ab");"""
+    result = deobfuscate(src, language="php")
+    assert "ba;" in result.text
+    assert "preg_replace" not in result.text
+
+
+def test_php_preg_replace_e_skips_unmatched_pattern():
+    src = """<?php preg_replace("/zzz/e", "echo 'LIVE';", "hello");"""
+    result = deobfuscate(src, language="php")
+    assert "preg_replace" in result.text
+
+
+def test_php_preg_replace_e_zero_limit_does_not_run():
+    src = """<?php preg_replace("/.*/e", "echo 'LIVE';", "x", 0);"""
+    result = deobfuscate(src, language="php")
+    assert "preg_replace" in result.text
+
+
+def test_php_preg_replace_e_decodes_subject_then_backreference():
+    payload = base64.b64encode(b"echo 'LIVE';").decode()
+    src = rf"""<?php preg_replace("/(.*)/e", "\\1", base64_decode("{payload}"));"""
+    result = deobfuscate(src, language="php")
+    assert "echo 'LIVE';" in result.text
+    assert "base64_decode" not in result.text
+    assert "preg_replace" not in result.text
 
 
 def test_php_create_function():

@@ -1770,7 +1770,21 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
         pattern = as_str(values[0])
         replacement = as_str(values[1])
         if pattern and replacement and _preg_eval_modifier(pattern):
-            return Value(replacement, splice_raw=True)
+            # /e evaluates the replacement only after a match, with backreferences filled in.
+            if len(values) < 3:
+                return None
+            subject = as_str(values[2])
+            if subject is None:
+                return None
+            limit = -1
+            if len(values) > 3:
+                if not _is_num(values[3].py):
+                    return None
+                limit = int(values[3].py)
+            code = _preg_e_code(pattern, replacement, subject, limit)
+            if code is None:
+                return None
+            return Value(code, splice_raw=True)
 
     if name == "array_map" and len(values) >= 2:
         cb = (as_str(values[0]) or "").lstrip("\\").lower()
@@ -1887,14 +1901,169 @@ def _eval_named(name: str, values: list[Value], source: str, env: FoldEnv | None
     return None
 
 
-def _preg_eval_modifier(pattern: str) -> bool:
-    if len(pattern) < 3:
-        return False
+def _split_php_regex(pattern: str) -> tuple[str, str] | None:
+    """Split `delim body delim modifiers`. The closer is not escaped."""
+    if len(pattern) < 2:
+        return None
     delim = pattern[0]
-    end = pattern.rfind(delim)
-    if end <= 0:
+    if delim.isalnum() or delim.isspace() or delim == "\\":
+        return None
+    body: list[str] = []
+    i = 1
+    n = len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                return None
+            body.append(ch)
+            body.append(pattern[i + 1])
+            i += 2
+            continue
+        if ch == delim:
+            return "".join(body), pattern[i + 1 :]
+        body.append(ch)
+        i += 1
+    return None
+
+
+def _preg_eval_modifier(pattern: str) -> bool:
+    parts = _split_php_regex(pattern)
+    if parts is None:
         return False
-    return "e" in pattern[end + 1 :].lower()
+    return "e" in parts[1].lower()
+
+
+# A quantified group that is itself quantified (`(a+)+`) is left unfolded.
+_NESTED_QUANTIFIER = re.compile(r"(?:[+*?]|\{\d*,\d*\})\s*\)\s*(?:[+*?]|\{\d*,\d*\})")
+_PREG_E_MATCH_CAP = 64
+
+
+def _php_preg_e_flags(modifiers: str) -> int | None:
+    flags = re.ASCII
+    for ch in modifiers:
+        low = ch.lower()
+        if low == "e":
+            continue
+        if low == "i":
+            flags |= re.IGNORECASE
+        elif low == "m":
+            flags |= re.MULTILINE
+        elif low == "s":
+            flags |= re.DOTALL
+        elif low == "x":
+            flags |= re.VERBOSE
+        elif low == "u":
+            flags &= ~re.ASCII
+        else:
+            return None
+    return flags
+
+
+def _preg_group(match: re.Match[str], num: int) -> str:
+    try:
+        val = match.group(num)
+    except IndexError:
+        return ""
+    return "" if val is None else val
+
+
+def _read_preg_backref(text: str, index: int) -> tuple[int, int]:
+    """Read at most two decimal digits starting at `index`. PHP does the same."""
+    end = index + 1
+    if end < len(text) and text[end].isdigit():
+        end += 1
+    return int(text[index:end]), end
+
+
+def _expand_php_preg_replacement(template: str, match: re.Match[str]) -> str:
+    """PHP replacement backrefs: `\\n`, `$n` (two digits), and `${n}`."""
+    out: list[str] = []
+    i = 0
+    n = len(template)
+    while i < n:
+        ch = template[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                out.append("\\")
+                break
+            nxt = template[i + 1]
+            if nxt == "\\":
+                out.append("\\")
+                i += 2
+                continue
+            if nxt == "$":
+                out.append("$")
+                i += 2
+                continue
+            if nxt.isdigit():
+                num, i = _read_preg_backref(template, i + 1)
+                out.append(_preg_group(match, num))
+                continue
+            out.append("\\")
+            out.append(nxt)
+            i += 2
+            continue
+        if ch == "$" and i + 1 < n:
+            nxt = template[i + 1]
+            if nxt == "{":
+                end = template.find("}", i + 2)
+                inner = template[i + 2 : end] if end != -1 else ""
+                if end != -1 and inner.isdigit():
+                    out.append(_preg_group(match, int(inner)))
+                    i = end + 1
+                    continue
+            elif nxt.isdigit():
+                num, i = _read_preg_backref(template, i + 1)
+                out.append(_preg_group(match, num))
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _preg_e_code(pattern: str, replacement: str, subject: str, limit: int) -> str | None:
+    """Code PHP evaluates for `preg_replace` with `/e`, or None when it evaluates nothing.
+
+    `/e` substitutes backreferences, then evaluates that string, and only if the
+    pattern matches. A miss evaluates nothing. Identical evaluations (the extra
+    empty match from `.*`) are spliced once.
+    """
+    if limit == 0 or len(subject) > 1_000_000 or len(pattern) > 2_000:
+        return None
+    parts = _split_php_regex(pattern)
+    if parts is None:
+        return None
+    body, modifiers = parts
+    if "e" not in modifiers.lower():
+        return None
+    if _NESTED_QUANTIFIER.search(body):
+        return None
+    flags = _php_preg_e_flags(modifiers)
+    if flags is None:
+        return None
+    try:
+        compiled = re.compile(body, flags)
+    except re.error:
+        return None
+    # No backreference syntax: every match evaluates the same code.
+    if "\\" not in replacement and "$" not in replacement:
+        if compiled.search(subject) is None:
+            return None
+        return replacement
+    bodies: list[str] = []
+    for match in compiled.finditer(subject):
+        if 0 < limit <= len(bodies):
+            break
+        bodies.append(_expand_php_preg_replacement(replacement, match))
+        if len(bodies) > _PREG_E_MATCH_CAP:
+            return None
+    nonempty = [item for item in bodies if item]
+    if not nonempty:
+        return None
+    if all(item == nonempty[0] for item in nonempty):
+        return nonempty[0]
+    return "\n".join(nonempty)
 
 
 def _looks_like_php_source(text: str) -> bool:
