@@ -10,6 +10,7 @@ from evilbox.decode import (
     bytes_to_text,
     format_js_number,
     hex_payload_to_text,
+    js_number_to_string,
     js_quote,
     js_unescape,
     parse_js_quoted_string,
@@ -812,6 +813,76 @@ def _binary_op(node) -> str | None:
     return None
 
 
+_SPLICE = object()
+
+
+def _js_primitive_to_string(value: Any) -> str | None:
+    """ToString for a value that is not an object."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)):
+        return js_number_to_string(value)
+    return None
+
+
+def _unwrap_js_value(value: Any) -> Any:
+    if isinstance(value, Value):
+        if value.splice_raw:
+            return _SPLICE
+        return value.py
+    return value
+
+
+def _js_array_to_string(items: list, sep: str = ",") -> str | None:
+    """Array.prototype.toString / join.
+
+    `null` and `undefined` elements contribute nothing. A nested array is
+    stringified with a comma, so `[1,[2,3]].join("-")` is `1-2,3`.
+    """
+    parts: list[str] = []
+    for item in items:
+        item = _unwrap_js_value(item)
+        if item is _SPLICE:
+            return None
+        if item is None:
+            parts.append("")
+            continue
+        if isinstance(item, list):
+            text = _js_array_to_string(item, ",")
+        else:
+            text = _js_primitive_to_string(item)
+        if text is None:
+            return None
+        parts.append(text)
+    return sep.join(parts)
+
+
+def _js_to_string(value: Any) -> str | None:
+    value = _unwrap_js_value(value)
+    if value is _SPLICE:
+        return None
+    if isinstance(value, list):
+        return _js_array_to_string(value, ",")
+    return _js_primitive_to_string(value)
+
+
+def _js_add(left: Any, right: Any) -> Any:
+    """JavaScript `+`: concatenate when either ToPrimitive is a string."""
+    if isinstance(left, (str, list)) or isinstance(right, (str, list)):
+        lt = _js_to_string(left)
+        rt = _js_to_string(right)
+        if lt is None or rt is None:
+            return None
+        return lt + rt
+    if _is_num(left) and _is_num(right):
+        return left + right
+    return None
+
+
 def _eval_js_concat_chain(node, source: str, env: FoldEnv | None) -> Value | None:
     pieces = []
     cur = node
@@ -831,15 +902,13 @@ def _eval_js_concat_chain(node, source: str, env: FoldEnv | None) -> Value | Non
         values.append(val)
     if all(isinstance(v.py, str) for v in values):
         return Value("".join(v.py for v in values))
-    acc = values[0]
+    acc: Any = values[0].py
     for nxt in values[1:]:
-        if isinstance(acc.py, str) or isinstance(nxt.py, str):
-            acc = Value(str(acc.py) + str(nxt.py))
-        elif _is_num(acc.py) and _is_num(nxt.py):
-            acc = Value(acc.py + nxt.py)
-        else:
+        added = _js_add(acc, nxt.py)
+        if added is None:
             return None
-    return acc
+        acc = added
+    return Value(acc)
 
 
 def _eval_binary(node, source: str, env: FoldEnv | None = None) -> Value | None:
@@ -1189,12 +1258,8 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
                 return None
         return None
     if obj == "String" and prop is None and values:
-        py = values[0].py
-        if isinstance(py, bool):
-            return Value("true" if py else "false")
-        if py is None:
-            return Value("null")
-        return Value(str(py))
+        text = _js_to_string(values[0].py)
+        return Value(text) if text is not None else None
 
     from_cc = (
         (obj == "String" and prop == "fromCharCode")
@@ -1239,12 +1304,10 @@ def _eval_method(recv: Value, prop: str, values: list[Value]) -> Value | None:
         if name == "concat":
             out = py
             for val in values:
-                if isinstance(val.py, (str, int, float)) and not isinstance(val.py, bool):
-                    out += str(val.py)
-                elif isinstance(val.py, str):
-                    out += val.py
-                else:
+                text = _js_to_string(val.py)
+                if text is None:
                     return None
+                out += text
             return Value(out)
         if name in {"slice", "substring", "substr"}:
             if not values or not _is_num(values[0].py):
@@ -1283,10 +1346,17 @@ def _eval_method(recv: Value, prop: str, values: list[Value]) -> Value | None:
                 return None
             return Value(py * n)
     if isinstance(py, list):
-        items = [x.py if isinstance(x, Value) else x for x in py]
+        if name == "toString" and not values:
+            text = _js_array_to_string(py, ",")
+            return Value(text) if text is not None else None
         if name == "join":
-            sep = values[0].py if values and isinstance(values[0].py, str) else ","
-            return Value(sep.join("" if v is None else str(v) for v in items))
+            sep = ","
+            if values:
+                sep = _js_to_string(values[0].py)
+                if sep is None:
+                    return None
+            text = _js_array_to_string(py, sep)
+            return Value(text) if text is not None else None
         if name == "reverse":
             return Value(list(reversed(py)))
         if name == "concat":
@@ -1302,12 +1372,21 @@ def _eval_method(recv: Value, prop: str, values: list[Value]) -> Value | None:
             end = int(values[1].py) if len(values) > 1 and _is_num(values[1].py) else None
             return Value(py[start:end])
     if _is_num(py) and name == "toString":
-        radix = int(values[0].py) if values and _is_num(values[0].py) else 10
+        if not values:
+            return Value(js_number_to_string(py))
+        if not _is_num(values[0].py):
+            return None
+        try:
+            radix = int(values[0].py)
+        except (OverflowError, ValueError):
+            return None
+        if radix == 10:
+            return Value(js_number_to_string(py))
         if radix < 2 or radix > 36:
             return None
+        if isinstance(py, float) and not py.is_integer():
+            return None
         n = int(py)
-        if radix == 10:
-            return Value(str(n))
         chars = "0123456789abcdefghijklmnopqrstuvwxyz"
         if n == 0:
             return Value("0")

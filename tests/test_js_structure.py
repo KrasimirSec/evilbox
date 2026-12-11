@@ -218,6 +218,47 @@ console.log("payload");
     assert "Removed debug-protection stub" in result.warnings
 
 
+def test_js_addition_tostring_keeps_live_branch():
+    """`+`, String(), and join use JavaScript ToString, not Python str()."""
+    samples = [
+        'var x = (("f" + 8.0) === "f8") ? "LIVE" : "DECOY";',
+        'var x = (("a" + 1e309) === "aInfinity") ? "LIVE" : "DECOY";',
+        'var x = (("n" + 1e20) === "n100000000000000000000") ? "LIVE" : "DECOY";',
+        'var x = (("e" + 1e-7) === "e1e-7") ? "LIVE" : "DECOY";',
+        'var x = ((1.0 + 2.0 + "x") === "3x") ? "LIVE" : "DECOY";',
+        'var x = (("x" + 1.0 + 2) === "x12") ? "LIVE" : "DECOY";',
+        'var x = (("" + ["sys", "tem"]) === "sys,tem") ? "LIVE" : "DECOY";',
+        'var x = (([1.0, null, "x"] + "") === "1,,x") ? "LIVE" : "DECOY";',
+        'var x = (([1, [2, 3]] + "") === "1,2,3") ? "LIVE" : "DECOY";',
+        'var x = (("id" + true) === "idtrue") ? "LIVE" : "DECOY";',
+        'var x = (("v" + null) === "vnull") ? "LIVE" : "DECOY";',
+        'var x = (String(8.0) === "8") ? "LIVE" : "DECOY";',
+        'var x = (String(["sys", "tem"]) === "sys,tem") ? "LIVE" : "DECOY";',
+        'var x = ([1.0, null].join(",") === "1,") ? "LIVE" : "DECOY";',
+        'var x = ([1, [2, 3]].join("-") === "1-2,3") ? "LIVE" : "DECOY";',
+        'var x = ("ab".concat(8.0, true) === "ab8true") ? "LIVE" : "DECOY";',
+        'var x = ((8.0).toString() === "8") ? "LIVE" : "DECOY";',
+        'var x = ((1e-7).toString() === "1e-7") ? "LIVE" : "DECOY";',
+    ]
+    for src in samples:
+        result = deobfuscate(src, language="js")
+        assert result.parse_ok, src
+        assert "LIVE" in result.text, src
+        assert "DECOY" not in result.text, src
+        assert "Value(" not in result.text, src
+
+    spliced = deobfuscate('eval("" + ["system"]);', language="js")
+    assert spliced.parse_ok
+    assert "system" in spliced.text
+    assert "eval" not in spliced.text
+    assert "Value(" not in spliced.text
+
+    call = deobfuscate('eval("f" + 8.0 + "()");', language="js")
+    assert call.parse_ok
+    assert "f8()" in call.text
+    assert "8.0" not in call.text
+
+
 def test_js_self_defending_wrapper_is_removed():
     src = """
 var gate = (function () {
