@@ -109,6 +109,50 @@ echo '<input type="password" name="pwd" />';
     assert "dropper" not in {r.name for r in cls.roles}
 
 
+def test_php_array_key_cast_keeps_the_last_write():
+    """``1`` and ``"1"`` are one PHP key. The later value is what eval runs."""
+    src = "<?php $a = array(1 => 'system', '1' => 'assert'); eval($a[1].'(1);');"
+    result = deobfuscate(src, language="php")
+    assert "assert(1)" in result.text
+    assert "system(1)" not in result.text
+
+    src = "<?php $a = array('1' => 'system', 1 => 'assert'); eval($a['1'].'(1);');"
+    result = deobfuscate(src, language="php")
+    assert "assert(1)" in result.text
+    assert "system(1)" not in result.text
+
+    src = "<?php eval(array(1 => 'system', '1' => 'assert')[1].'(1);');"
+    result = deobfuscate(src, language="php")
+    assert "assert(1)" in result.text
+    assert "system(1)" not in result.text
+
+
+def test_php_array_key_cast_does_not_merge_leading_zeros():
+    src = "<?php $a = array('08' => 'keep', 8 => 'drop'); eval($a['08'].'(1);');"
+    result = deobfuscate(src, language="php")
+    assert "keep(1)" in result.text
+    assert "drop(1)" not in result.text
+
+    src = "<?php $a = array(8 => 'drop', '08' => 'keep'); eval($a[8].'(1);');"
+    result = deobfuscate(src, language="php")
+    assert "drop(1)" in result.text
+    assert "keep(1)" not in result.text
+
+
+def test_php_float_array_key_truncates_before_overwrite():
+    src = "<?php $a = array(1 => 'assert', 1.9 => 'system'); eval($a[1].'(1);');"
+    result = deobfuscate(src, language="php")
+    assert "system(1)" in result.text
+    assert "assert(1)" not in result.text
+
+
+def test_php_numeric_string_index_reads_the_packed_list():
+    src = "<?php $a = array('decoy', 'live'); eval($a['1'].'(1);');"
+    result = deobfuscate(src, language="php")
+    assert "live(1)" in result.text
+    assert "decoy(1)" not in result.text
+
+
 def test_eval_dumps_are_separate_layers():
     original = "<?php eval($x);"
     dump1 = '<?php file_get_contents("http://first.example/a");'
