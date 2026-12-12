@@ -863,6 +863,52 @@ def _concat_collapse_replacements(source: str, env: FoldEnv, quote_fn) -> list[t
     return out
 
 
+# PHP array keys are cast before they are stored. A later write at the cast key
+# replaces the earlier one: ``1`` and ``"1"`` are the same slot, ``"08"`` is not.
+_PHP_INT_MIN = -1 << 63
+_PHP_INT_MAX = (1 << 63) - 1
+
+
+def _php_array_key(value: Any) -> Any | None:
+    """Return the key PHP stores, or None when this key must not be folded."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        if value < _PHP_INT_MIN or value > _PHP_INT_MAX:
+            return None
+        return value
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            return None
+        if value < _PHP_INT_MIN or value >= _PHP_INT_MAX + 1:
+            return None
+        return int(value)
+    if isinstance(value, str):
+        return _php_numeric_string_key(value)
+    return None
+
+
+def _php_numeric_string_key(text: str) -> int | str:
+    """Cast an integer-looking string the way PHP array keys do.
+
+    Leading zeros and a leading ``+`` stay strings. Overflow stays a string.
+    """
+    if not text:
+        return text
+    body = text[1:] if text[0] == "-" else text
+    if not body.isdigit():
+        return text
+    if len(body) > 1 and body[0] == "0":
+        return text
+    try:
+        number = int(text, 10)
+    except ValueError:
+        return text
+    if number < _PHP_INT_MIN or number > _PHP_INT_MAX:
+        return text
+    return number
+
+
 def _php_array_parts(
     node, source: str, env: FoldEnv | None
 ) -> tuple[list[Value] | None, dict[Any, Value] | None]:
@@ -878,9 +924,10 @@ def _php_array_parts(
             val_v = const_eval(named[1], source, env)
             if key_v is None or val_v is None:
                 return None, None
-            if not isinstance(key_v.py, (str, int)) or isinstance(key_v.py, bool):
+            key = _php_array_key(key_v.py)
+            if key is None:
                 return None, None
-            keyed[key_v.py] = val_v
+            keyed[key] = val_v
             continue
         inner = named[0] if named else el
         item = const_eval(inner, source, env)
@@ -890,11 +937,6 @@ def _php_array_parts(
         saw_list = True
     list_out = elems if saw_list or not keyed else None
     return list_out, (keyed or None)
-
-
-def _php_array_elements(node, source: str, env: FoldEnv | None) -> list[Value] | None:
-    elems, _keyed = _php_array_parts(node, source, env)
-    return elems
 
 
 def _render_if_simplified(node, source: str, env: FoldEnv | None = None) -> str | None:
@@ -1926,32 +1968,36 @@ def _eval_subscript(node, source: str, env: FoldEnv | None) -> Value | None:
         return None
     name = node_text(source, obj).lstrip("$") if obj.type == "variable_name" else None
     reached = env.reaching(obj, name) if env is not None and name else None
-    if isinstance(idx_val.py, str) and reached is not None and isinstance(reached.py, dict):
-        item = reached.py.get(idx_val.py)
-        return item if isinstance(item, Value) or item is None else Value(item)
+    target = reached.py if reached is not None else None
+    if target is None and obj.type == "array_creation_expression":
+        folded = const_eval(obj, source, env)
+        if folded is not None:
+            target = folded.py
+    if isinstance(target, (list, dict)):
+        key = _php_array_key(idx_val.py)
+        if key is None:
+            return None
+        if isinstance(target, dict):
+            if key not in target:
+                return None
+            item = target[key]
+            return item if isinstance(item, Value) else Value(item)
+        if isinstance(key, int) and 0 <= key < len(target):
+            item = target[key]
+            return item if isinstance(item, Value) else Value(item)
+        return None
     if not _is_num(idx_val.py):
         return None
     idx = int(idx_val.py)
-    if reached is not None and isinstance(reached.py, str):
-        if 0 <= idx < len(reached.py):
-            return Value(reached.py[idx])
+    if isinstance(target, str):
+        if 0 <= idx < len(target):
+            return Value(target[idx])
         return None
-    if reached is not None and isinstance(reached.py, bytes):
-        if 0 <= idx < len(reached.py):
-            return Value(chr(reached.py[idx]))
+    if isinstance(target, bytes):
+        if 0 <= idx < len(target):
+            return Value(chr(target[idx]))
         return None
-    elems = None
-    if reached is not None and isinstance(reached.py, list):
-        elems = reached.py
-    elif reached is not None and isinstance(reached.py, dict):
-        item = reached.py.get(idx)
-        if item is not None:
-            return item if isinstance(item, Value) else Value(item)
-    elif obj.type == "array_creation_expression":
-        elems = _php_array_elements(obj, source, env)
-    if elems is None or idx < 0 or idx >= len(elems):
-        return None
-    return elems[idx]
+    return None
 
 
 def _read_local_file(target: str, env: FoldEnv | None) -> str | None:
