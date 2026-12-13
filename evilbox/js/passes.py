@@ -10,6 +10,7 @@ from evilbox.decode import (
     bytes_to_text,
     format_js_number,
     hex_payload_to_text,
+    js_mod,
     js_quote,
     js_unescape,
     parse_js_quoted_string,
@@ -881,7 +882,8 @@ def _eval_binary(node, source: str, env: FoldEnv | None = None) -> Value | None:
                     return Value(lv.py // rv.py)
                 return Value(result)
             if op == "%":
-                return Value(lv.py % rv.py)
+                result = js_mod(lv.py, rv.py)
+                return None if result is None else Value(result)
         except Exception:
             return None
     return None

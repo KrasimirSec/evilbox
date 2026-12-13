@@ -9,7 +9,9 @@ from evilbox.decode import (
     MAX_CODEC_OUTPUT,
     expand_php_charlist,
     gzip_bytes,
+    js_mod,
     php_bitwise_not,
+    php_mod,
     php_str_pad,
     php_string_bytes,
     php_strtoupper,
@@ -31,6 +33,26 @@ def test_stripslashes_nul_and_trailing_backslash():
     assert stripslashes("foo\\") == "foo"
     assert stripslashes("a\\'b") == "a'b"
     assert stripslashes("\\\\") == "\\"
+
+
+def test_modulo_uses_the_dividend_sign():
+    # Python's % follows the divisor. PHP and JavaScript follow the dividend.
+    assert php_mod(-5, 4) == -1
+    assert php_mod(5, -4) == 1
+    assert php_mod(-5, -4) == -1
+    assert php_mod(5, 4) == 1
+    assert php_mod(5.9, 2) == 1
+    assert php_mod(-5.9, 4) == -1
+    assert php_mod(5.9, -4) == 1
+    assert php_mod(1, 0) is None
+    assert php_mod(float("inf"), 2) is None
+    assert js_mod(-5, 4) == -1
+    assert js_mod(5, -4) == 1
+    assert js_mod(-5.5, 2) == -1.5
+    assert js_mod(5.5, -2) == 1.5
+    assert js_mod(5, float("inf")) == 5
+    assert js_mod(float("inf"), 2) is None
+    assert js_mod(1, 0) is None
 
 
 def test_php_bitwise_not_rejects_non_bytes():

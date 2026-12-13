@@ -7,6 +7,7 @@ import binascii
 import codecs
 import hashlib
 import html
+import math
 import quopri
 import re
 import zlib
@@ -730,6 +731,70 @@ def php_str_pad(text: str, width: int, pad: str = " ", style: int = 1) -> str | 
         left = need // 2
         return fill[:left] + text + fill[left:]
     return text + fill
+
+
+def trunc_mod(left: int | float, right: int | float) -> int | float:
+    """Remainder of division toward zero. The sign matches the dividend.
+
+    PHP's integer `%` and JavaScript's `%` both use this rule. Python's `%`
+    follows the divisor instead, so `-5 % 4` is `3` here and `-1` in those
+    languages.
+    """
+    if isinstance(left, int) and isinstance(right, int):
+        if right == 0:
+            raise ZeroDivisionError
+        remainder = left % right
+        if remainder and (left < 0) != (right < 0):
+            remainder -= right
+        return remainder
+    if right == 0:
+        raise ZeroDivisionError
+    quotient = math.trunc(left / right)
+    return left - right * quotient
+
+
+def php_mod(left: int | float, right: int | float) -> int | None:
+    """PHP `%`: both operands become ints, then a toward-zero remainder.
+
+    A zero divisor or a non-finite float is left unfolded. Floats outside the
+    platform integer range are left unfolded too, rather than inventing a value.
+    """
+
+    def as_int(value: int | float) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, float):
+            if not math.isfinite(value) or abs(value) >= 2**63:
+                return None
+        try:
+            return int(value)
+        except (OverflowError, ValueError):
+            return None
+
+    dividend = as_int(left)
+    divisor = as_int(right)
+    if dividend is None or divisor is None or divisor == 0:
+        return None
+    result = trunc_mod(dividend, divisor)
+    return int(result)
+
+
+def js_mod(left: int | float, right: int | float) -> int | float | None:
+    """JavaScript `%`. The sign matches the dividend. NaN stays unfolded."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return None
+    if isinstance(left, float) and (math.isnan(left) or math.isinf(left)):
+        return None
+    if isinstance(right, float) and math.isnan(right):
+        return None
+    if right == 0:
+        return None
+    if isinstance(right, float) and math.isinf(right):
+        return left
+    try:
+        return trunc_mod(left, right)
+    except (OverflowError, ValueError, ZeroDivisionError):
+        return None
 
 
 def format_php_number(value: float | int) -> str:
