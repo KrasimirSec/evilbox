@@ -17,6 +17,7 @@ from evilbox.decode import (
     looks_like_php_source,
     parse_quoted_string,
     php_bitwise_not,
+    php_mod,
     php_quote,
     php_string_bytes,
     php_str_pad,
@@ -1332,11 +1333,8 @@ def _eval_binary(node, source: str, env: FoldEnv | None = None) -> Value | None:
                     return Value(lv.py // rv.py)
                 return Value(result)
             if op == "%":
-                if isinstance(lv.py, int) and isinstance(rv.py, int):
-                    if rv.py == 0:
-                        return None
-                    return Value(lv.py % rv.py)
-                return Value(lv.py % rv.py)
+                result = php_mod(lv.py, rv.py)
+                return None if result is None else Value(result)
         except Exception:
             return None
     return None

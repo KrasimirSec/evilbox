@@ -185,6 +185,34 @@ def test_php_gzinflate_strrev():
     assert "flip" in result.text
 
 
+def test_negative_modulo_keeps_the_eval_command():
+    php = """<?php eval(chr(116 + ((3 - 4) % 5)) . 'ystem($_POST["x"]);');"""
+    php_result = deobfuscate(php, language="php")
+    assert "system($_POST" in php_result.text
+    assert "xystem" not in php_result.text
+
+    js = 'eval(String.fromCharCode(116 + ((3 - 4) % 5)) + "ystem(\\"id\\")")'
+    js_result = deobfuscate(js, language="js")
+    assert 'system("id")' in js_result.text
+    assert "xystem" not in js_result.text
+
+
+def test_modulo_cast_and_sign_fold():
+    php = "<?php $x = -5 % 4; $y = 5 % -4; $z = 5.9 % 2;"
+    php_result = deobfuscate(php, language="php")
+    assert "$x = -1" in php_result.text
+    assert "$y = 1" in php_result.text
+    assert "$z = 1" in php_result.text
+    assert "1.9" not in php_result.text
+
+    js = "var x = -5 % 4; var y = 5 % -4; var z = -5.5 % 2;"
+    js_result = deobfuscate(js, language="js")
+    assert "var x = -1" in js_result.text
+    assert "var y = 1" in js_result.text
+    assert "var z = -1.5" in js_result.text
+    assert "0.5" not in js_result.text
+
+
 def test_php_stripslashes_and_upper():
     src = r"<?php $x = stripslashes('a\'b'); $y = strtoupper('ok');"
     result = deobfuscate(src, language="php")
