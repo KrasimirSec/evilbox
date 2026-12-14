@@ -698,6 +698,29 @@ def php_strtolower(text: str) -> str:
     return "".join(chr(ord(ch) + 32) if "A" <= ch <= "Z" else ch for ch in text)
 
 
+def php_str_ireplace(subject: str, search: str, repl: str) -> str:
+    """PHP str_ireplace: fold only ASCII A-Z, and do not overlap matches.
+
+    An empty search matches nothing. Bytes outside A-Z/a-z are compared as-is,
+    so U+00C9 does not match U+00E9.
+    """
+    if not search:
+        return subject
+    needle = php_strtolower(search)
+    width = len(search)
+    out: list[str] = []
+    i = 0
+    n = len(subject)
+    while i < n:
+        if i + width <= n and php_strtolower(subject[i : i + width]) == needle:
+            out.append(repl)
+            i += width
+        else:
+            out.append(subject[i])
+            i += 1
+    return "".join(out)
+
+
 def expand_php_charlist(mask: str) -> str:
     """PHP trim/chop charlist: `a..z` is a range of bytes."""
     out: list[str] = []
