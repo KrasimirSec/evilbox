@@ -19,6 +19,7 @@ from evilbox.decode import (
     php_bitwise_not,
     php_quote,
     php_string_bytes,
+    php_str_ireplace,
     php_str_pad,
     php_strtolower,
     php_strtoupper,
@@ -1612,11 +1613,13 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
         if searches is None or repls is None:
             return None
         out = subject
-        flags = re.I if name == "str_ireplace" else 0
         for index, search in enumerate(searches):
             repl = repls[index] if index < len(repls) else repls[-1]
-            if name == "str_ireplace":
-                out = re.compile(re.escape(search), flags).sub(lambda _m, r=repl: r, out)
+            if name == "str_ireplace" and search != "":
+                # PHP folds only ASCII letters. re.I would also fold U+00C9/U+00E9.
+                out = php_str_ireplace(out, search, repl)
+            elif name == "str_ireplace":
+                out = re.compile(re.escape(search)).sub(lambda _m, r=repl: r, out)
             else:
                 out = out.replace(search, repl)
         return Value(out)

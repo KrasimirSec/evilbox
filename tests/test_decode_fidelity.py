@@ -10,6 +10,7 @@ from evilbox.decode import (
     expand_php_charlist,
     gzip_bytes,
     php_bitwise_not,
+    php_str_ireplace,
     php_str_pad,
     php_string_bytes,
     php_strtoupper,
@@ -19,6 +20,7 @@ from evilbox.decode import (
     uudecode_ex,
     xor_strings,
 )
+from evilbox.pipeline import deobfuscate
 from evilbox.phpdiff import php_binary, php_eval_json
 
 
@@ -109,3 +111,66 @@ def test_php_differential_property_folds():
         raw = "".join(rng.choice(chars) for _ in range(rng.randint(1, 12)))
         php_val = php_eval_json("~" + _php_quote(raw))
         assert php_val == php_bitwise_not(raw)
+
+
+def test_php_str_ireplace_folds_only_ascii_case():
+    assert php_str_ireplace("eEe", "E", "x") == "xxx"
+    assert php_str_ireplace("aaa", "AA", "b") == "ba"
+    kept = chr(0xE9) + "cho 'NO';"
+    assert php_str_ireplace(kept, chr(0xC9), "e") == kept
+    assert php_str_ireplace("İ", "i", "X") == "İ"
+
+
+def test_str_ireplace_high_byte_does_not_become_echo():
+    src = """<?php $v = str_ireplace(chr(0xC9), "e", chr(0xE9)."cho 'NO';");"""
+    text = deobfuscate(src, language="php").text
+    assert "echo" not in text
+    assert chr(0xE9) + "cho" in text
+
+    launched = """<?php eval(str_ireplace(chr(0xC9), "e", chr(0xE9)."cho 'NO';"));"""
+    assert "echo" not in deobfuscate(launched, language="php").text
+
+    live = """<?php eval(str_ireplace("E", "e", "Echo 'LIVE';"));"""
+    assert "echo 'LIVe';" in deobfuscate(live, language="php").text
+
+
+def _php_byte_string(text: str) -> str:
+    """PHP expression for a byte string. High bytes use chr() so the script stays ASCII."""
+    parts: list[str] = []
+    run: list[str] = []
+
+    def flush() -> None:
+        if run:
+            parts.append(_php_quote("".join(run)))
+            run.clear()
+
+    for ch in text:
+        code = ord(ch)
+        if code < 128 and ch not in "\0":
+            run.append(ch)
+        else:
+            flush()
+            parts.append(f"chr({code})")
+    flush()
+    if not parts:
+        return "''"
+    return ".".join(parts)
+
+
+@pytest.mark.skipif(php_binary() is None, reason="php CLI not installed")
+def test_php_str_ireplace_matches_interpreter():
+    samples = [
+        ("eEe", "E", "x"),
+        (chr(0xE9) + "cho 'NO';", chr(0xC9), "e"),
+        ("AbC", "b", "X"),
+        ("aaa", "AA", "b"),
+        ("a.b", ".", "X"),
+        ("", "a", "b"),
+    ]
+    for subject, search, repl in samples:
+        expr = "str_ireplace({s}, {r}, {h})".format(
+            s=_php_byte_string(search),
+            r=_php_byte_string(repl),
+            h=_php_byte_string(subject),
+        )
+        assert php_str_ireplace(subject, search, repl) == php_eval_json(expr)
