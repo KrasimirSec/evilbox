@@ -190,3 +190,31 @@ def test_php_stripslashes_and_upper():
     result = deobfuscate(src, language="php")
     assert "a'b" in result.text or "a\\'b" in result.text
     assert "OK" in result.text
+
+
+def test_php_not_string_zero_keeps_live_branch():
+    """PHP `!"0"` is true. Folding it with Python's truthiness selects the decoy."""
+    live = deobfuscate(
+        """<?php eval((!"0") ? "echo 'LIVE';" : "echo 'DECOY';");""",
+        language="php",
+    )
+    assert "eval(true ?" in live.text
+    assert "LIVE" in live.text
+    assert "DECOY" in live.text
+
+    decoded = deobfuscate(
+        """<?php eval((!base64_decode('MA==')) ? "echo 'LIVE';" : "echo 'DECOY';");""",
+        language="php",
+    )
+    assert "eval(true ?" in decoded.text
+    assert "LIVE" in decoded.text
+
+    other = deobfuscate(
+        """<?php $a = !"00"; $b = !""; $c = !"0.0"; $d = !0; $e = !array();""",
+        language="php",
+    )
+    assert "$a = false" in other.text
+    assert "$b = true" in other.text
+    assert "$c = false" in other.text
+    assert "$d = true" in other.text
+    assert "$e = true" in other.text
