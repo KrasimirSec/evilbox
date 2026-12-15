@@ -1240,7 +1240,7 @@ def _eval_unary(node, source: str, env: FoldEnv | None = None) -> Value | None:
     if val is None:
         return None
     if op == "!":
-        return Value(not bool(val.py))
+        return Value(not _php_truthy(val.py))
     if op in {"+", "-"} and isinstance(val.py, (int, float)) and not isinstance(val.py, bool):
         return Value(val.py if op == "+" else -val.py)
     if op == "~":
@@ -1356,6 +1356,23 @@ def _as_php_string(value: Any) -> str:
 
 def _is_num(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _php_truthy(value: Any) -> bool:
+    """PHP boolean cast. The string `"0"` is false; `"0.0"` and `"00"` are true."""
+    if value is None or value is False:
+        return False
+    if value is True:
+        return True
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value != 0
+    if isinstance(value, str):
+        return value != "" and value != "0"
+    if isinstance(value, (bytes, bytearray)):
+        return value != b"" and value != b"0"
+    if isinstance(value, (list, dict)):
+        return len(value) != 0
+    return True
 
 
 def _call_name(node, source: str, env: FoldEnv | None = None) -> str | None:
