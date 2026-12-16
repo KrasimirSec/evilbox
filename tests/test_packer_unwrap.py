@@ -341,6 +341,15 @@ def test_js_single_quote_hex_and_unescape_u():
     assert "alert" in result.text
 
 
+def test_js_unescape_uppercase_u_is_literal():
+    src = 'var call = unescape("%U0041") === "%U0041" ? "live()" : "decoy()";'
+    result = deobfuscate(src, language="js")
+    assert "live()" in result.text
+    assert "decoy()" not in result.text
+    mixed = deobfuscate('var s = unescape("%u0041%U0042");', language="js")
+    assert 'A%U0042' in mixed.text
+
+
 def test_js_buffer_from_hex_and_eval_hex():
     payload = "console.log(1);"
     hexed = payload.encode().hex()

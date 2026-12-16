@@ -71,12 +71,12 @@ def parse_js_quoted_string(literal: str) -> str | None:
 
 
 def js_unescape(text: str) -> str:
-    """JS unescape(): %uXXXX and %HH."""
+    """JS unescape(): lowercase %uXXXX and %HH. %U is not an escape."""
     out: list[str] = []
     i = 0
     n = len(text)
     while i < n:
-        if text[i] == "%" and i + 5 < n and text[i + 1] in "uU":
+        if text[i] == "%" and i + 5 < n and text[i + 1] == "u":
             hexpart = text[i + 2 : i + 6]
             if re.fullmatch(r"[0-9a-fA-F]{4}", hexpart):
                 out.append(chr(int(hexpart, 16)))
