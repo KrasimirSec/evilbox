@@ -80,6 +80,36 @@ def test_js_unsigned_shift():
     assert "4294967295" in result.text
 
 
+def test_js_signed_shift_keeps_live_branch():
+    src = """
+if (((0x80000000 >> 1) + "") === "-1073741824") {
+  eval("live()");
+} else {
+  eval("decoy()");
+}
+"""
+    result = deobfuscate(src, language="js")
+    assert "live()" in result.text
+    assert "decoy" not in result.text
+
+
+def test_js_bitwise_ops_wrap_to_int32():
+    shift = deobfuscate("var x = 0x40000000 << 1;", language="js")
+    assert "-2147483648" in shift.text
+    wrapped = deobfuscate("var x = ~0x80000000;", language="js")
+    assert "2147483647" in wrapped.text
+    assert "-2147483649" not in wrapped.text
+    high = deobfuscate("var x = 0x80000000 >> 24;", language="js")
+    assert "-128" in high.text
+
+
+def test_js_nonfinite_shift_still_decodes():
+    src = 'var pad = (1e309 >> 0); eval("live()");'
+    result = deobfuscate(src, language="js")
+    assert "live()" in result.text
+    assert ">>" not in result.text
+
+
 def test_js_const_string_eval():
     src = 'var s = "ok();"; eval(s);'
     result = deobfuscate(src, language="js")

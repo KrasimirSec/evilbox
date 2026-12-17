@@ -772,6 +772,27 @@ def _parse_js_number(text: str) -> Value | None:
             return None
 
 
+def _js_uint32(value: Any) -> int | None:
+    """ECMAScript ToUint32. Non-finite values become 0, the same as a bitwise cast."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return 0
+        value = int(value)
+    return value & 0xFFFFFFFF
+
+
+def _js_int32(value: Any) -> int | None:
+    """ECMAScript ToInt32, so shifts and `~` stay inside a signed 32-bit word."""
+    bits = _js_uint32(value)
+    if bits is None:
+        return None
+    if bits >= 0x80000000:
+        return bits - 0x100000000
+    return bits
+
+
 def _eval_unary(node, source: str, env: FoldEnv | None = None) -> Value | None:
     op = None
     arg = None
@@ -798,7 +819,10 @@ def _eval_unary(node, source: str, env: FoldEnv | None = None) -> Value | None:
     if op == "-" and isinstance(val.py, (int, float)) and not isinstance(val.py, bool):
         return Value(-val.py)
     if op == "~" and isinstance(val.py, (int, float)) and not isinstance(val.py, bool):
-        return Value(~int(val.py))
+        n = _js_int32(val.py)
+        if n is None:
+            return None
+        return Value(~n)
     return None
 
 
@@ -855,18 +879,25 @@ def _eval_binary(node, source: str, env: FoldEnv | None = None) -> Value | None:
     if lv is None or rv is None or lv.splice_raw or rv.splice_raw:
         return None
     if op in {"^", "&", "|", "<<", ">>", ">>>"} and _is_num(lv.py) and _is_num(rv.py):
-        a, b = int(lv.py), int(rv.py)
-        if op == "^":
-            return Value(a ^ b)
-        if op == "&":
-            return Value(a & b)
-        if op == "|":
+        if op in {"^", "&", "|"}:
+            a = _js_int32(lv.py)
+            b = _js_int32(rv.py)
+            if a is None or b is None:
+                return None
+            if op == "^":
+                return Value(a ^ b)
+            if op == "&":
+                return Value(a & b)
             return Value(a | b)
+        a = _js_uint32(lv.py) if op == ">>>" else _js_int32(lv.py)
+        b = _js_uint32(rv.py)
+        if a is None or b is None:
+            return None
+        shift = b & 31
         if op == "<<":
-            return Value(a << (b & 31))
-        if op == ">>>":
-            return Value((a & 0xFFFFFFFF) >> (b & 31))
-        return Value(a >> (b & 31))
+            shifted = _js_int32(a << shift)
+            return Value(shifted) if shifted is not None else None
+        return Value(a >> shift)
     if op in {"-", "*", "/", "%"} and _is_num(lv.py) and _is_num(rv.py):
         try:
             if op == "-":
