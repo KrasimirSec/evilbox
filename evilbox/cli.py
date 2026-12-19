@@ -61,6 +61,24 @@ def _os_message(exc: OSError, path: str | None = None) -> str:
     return detail
 
 
+def _decode_bytes(data: bytes, *, lang: str, path: str | None = None) -> str:
+    """Decode sample bytes the same way a named file would.
+
+    PHP is a byte language: UTF-8 decoding turns C3 A9 into U+00E9, so `ord`
+    and `strlen` no longer match the interpreter. Stdin has no suffix, so the
+    language flag (or auto-detect after a UTF-8 probe) selects the codec.
+    """
+    if lang == "php" or (path and Path(path).suffix.lower() in PHP_EXTS):
+        return data.decode("latin-1")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+    if lang == "auto" and detect_language(text, path=path, lang="auto") == "php":
+        return data.decode("latin-1")
+    return text
+
+
 def _read_text(path: Path) -> str:
     if not path.exists():
         raise CliError(f"file not found: {path}")
@@ -73,12 +91,12 @@ def _read_text(path: Path) -> str:
     except OSError as exc:
         raise CliError(_os_message(exc, str(path))) from exc
     suffix = path.suffix.lower()
-    if suffix in PHP_EXTS:
-        return data.decode("latin-1")
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return data.decode("latin-1")
+    lang = "php" if suffix in PHP_EXTS else "js" if suffix in JS_EXTS else "auto"
+    return _decode_bytes(data, lang=lang, path=str(path))
+
+
+def _read_stdin(lang: str) -> str:
+    return _decode_bytes(sys.stdin.buffer.read(), lang=lang)
 
 
 def _write_text(path: Path, text: str) -> None:
@@ -87,6 +105,16 @@ def _write_text(path: Path, text: str) -> None:
         path.write_text(text, encoding="utf-8")
     except OSError as exc:
         raise CliError(_os_message(exc, str(path))) from exc
+
+
+def _write_sample(path: Path, text: str, language: str) -> None:
+    """Write a sandbox sample in the encoding the lab will execute."""
+    encoding = "latin-1" if language == "php" else "utf-8"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode(encoding))
+    except (OSError, UnicodeEncodeError) as exc:
+        raise CliError(_os_message(exc, str(path)) if isinstance(exc, OSError) else str(exc)) from exc
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -176,7 +204,7 @@ def _main(argv: list[str] | None = None) -> int:
     path: str | None
     source: str
     if args.input == "-":
-        source = sys.stdin.read()
+        source = _read_stdin(args.lang)
         path = None
     else:
         path = args.input
@@ -276,7 +304,7 @@ def _run_js_sandbox(args, source: str, path: str | None) -> int:
         except OSError as exc:
             raise CliError(_os_message(exc, str(logs_root))) from exc
         tmp_sample = logs_root / ".stdin-sample.js"
-        _write_text(tmp_sample, source)
+        _write_sample(tmp_sample, source, "js")
         sample = tmp_sample
     else:
         sample = Path(path)
@@ -354,7 +382,7 @@ def _run_sandbox(args, source: str, path: str | None) -> int:
         except OSError as exc:
             raise CliError(_os_message(exc, str(logs_root))) from exc
         tmp_sample = logs_root / ".stdin-sample.php"
-        _write_text(tmp_sample, source)
+        _write_sample(tmp_sample, source, "php")
         sample = tmp_sample
     else:
         sample = Path(path)

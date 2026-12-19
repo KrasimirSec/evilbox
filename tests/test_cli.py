@@ -1,5 +1,45 @@
+import io
+import sys
+
 from evilbox.cli import main
 from evilbox.sandbox import SandboxError
+
+
+def _stdin_bytes(monkeypatch, data: bytes) -> None:
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data), encoding="utf-8"))
+
+
+def test_cli_stdin_php_keeps_raw_bytes(monkeypatch, capsys):
+    """Piped PHP must keep latin-1 bytes, matching a .php file read.
+
+    UTF-8 stdin turned C3 A9 into U+00E9, so `ord` became 233 instead of 195
+    and a later `eval` spliced a different command than the interpreter runs.
+    A lone 0xFF byte aborted the decode with UnicodeDecodeError.
+    """
+    sample = b'<?php $s = "' + bytes([0xC3, 0xA9]) + b'"; echo ord($s); echo "|"; echo strlen($s);'
+    _stdin_bytes(monkeypatch, sample)
+    assert main(["-", "--lang", "php"]) == 0
+    out = capsys.readouterr().out
+    assert "echo 195;" in out
+    assert "echo 233;" not in out
+    assert "strlen($s)" in out
+
+    _stdin_bytes(monkeypatch, sample)
+    assert main(["-"]) == 0
+    auto = capsys.readouterr().out
+    assert "echo 195;" in auto
+    assert "echo 233;" not in auto
+
+    raw_ff = b'<?php echo ord("' + bytes([0xFF]) + b'");'
+    _stdin_bytes(monkeypatch, raw_ff)
+    assert main(["-", "--lang", "php"]) == 0
+    assert "echo 255;" in capsys.readouterr().out
+
+
+def test_cli_stdin_js_utf8(monkeypatch, capsys):
+    _stdin_bytes(monkeypatch, 'var x = "a" + "b";\n'.encode("utf-8"))
+    assert main(["-", "--lang", "js"]) == 0
+    assert "ab" in capsys.readouterr().out
 
 
 def test_cli_js_stdout(tmp_path, capsys):
