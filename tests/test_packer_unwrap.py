@@ -346,7 +346,8 @@ def test_js_buffer_from_hex_and_eval_hex():
     hexed = payload.encode().hex()
     src = f'var x = Buffer.from("{hexed}", "hex").toString(); eval("{hexed}");'
     result = deobfuscate(src, language="js")
-    assert "console.log" in result.text
+    assert '"console.log(1);"' in result.text
+    assert f'eval("{hexed}")' in result.text
 
 
 def test_js_settimeout_and_window_concat_atob():

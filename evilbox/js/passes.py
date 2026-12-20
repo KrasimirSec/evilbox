@@ -27,6 +27,7 @@ from evilbox.rewrite import (
     inside_branch,
     inside_loop,
     node_text,
+    has_error,
     reset_source_encoding,
     stmt_span,
     use_source_encoding,
@@ -1088,6 +1089,14 @@ def _eval_xor_iife(node, source: str, values: list[Value], env: FoldEnv | None) 
     return result
 
 
+def _js_eval_splice(text: str) -> Value | None:
+    """Splice eval source only when it parses. Invalid payloads stay quoted."""
+    tree = parse_js(text)
+    if has_error(tree.root_node):
+        return None
+    return Value(text, splice_raw=True)
+
+
 def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
     args = _call_args(node)
     values: list[Value] = []
@@ -1118,15 +1127,15 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
 
     if obj == "eval" and prop is None:
         if values and isinstance(values[0].py, str):
-            text = values[0].py
-            decoded = hex_payload_to_text(text, min_bytes=8)
-            return Value(decoded or text, splice_raw=True)
+            # eval() runs the string as source. A hex spelling is a number or a
+            # SyntaxError, not the bytes those digits would decode to.
+            return _js_eval_splice(values[0].py)
         return None
     if obj == "eval" and prop == "call" and len(values) >= 2 and isinstance(values[1].py, str):
-        return Value(values[1].py, splice_raw=True)
+        return _js_eval_splice(values[1].py)
     if obj in {"window", "globalThis", "self", "this"} and prop == "eval":
         if values and isinstance(values[0].py, str):
-            return Value(values[0].py, splice_raw=True)
+            return _js_eval_splice(values[0].py)
         return None
     if obj in {"setTimeout", "setInterval"} and prop is None and values and isinstance(values[0].py, str):
         return Value(values[0].py, splice_raw=True)
