@@ -13,7 +13,6 @@ from evilbox.decode import (
     format_php_number,
     gzip_bytes,
     hex_decode,
-    hex_payload_to_text,
     looks_like_php_source,
     parse_quoted_string,
     php_bitwise_not,
@@ -1988,9 +1987,7 @@ def _eval_eval(node, source: str, env: FoldEnv | None = None) -> Value | None:
             return None
         return Value(text, splice_raw=True)
     if isinstance(val.py, str):
-        decoded = hex_payload_to_text(val.py, min_bytes=8)
-        if decoded:
-            return Value(decoded, splice_raw=True)
+        # eval() parses the string as PHP. Hex digits are not decoded first.
         return Value(val.py, splice_raw=True)
     return None
 

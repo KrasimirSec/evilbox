@@ -109,6 +109,42 @@ echo '<input type="password" name="pwd" />';
     assert "dropper" not in {r.name for r in cls.roles}
 
 
+def test_js_eval_does_not_hex_decode_numeric_source():
+    src = 'var n = eval("4141414141414141");'
+    result = deobfuscate(src, language="js")
+    assert "AAAAAAAA" not in result.text
+    assert "4141414141414141" in result.text
+
+
+def test_js_eval_does_not_hex_decode_call_source():
+    src = 'eval("616c65727428274c4956452729");'
+    result = deobfuscate(src, language="js")
+    assert "alert" not in result.text
+    assert "LIVE" not in result.text
+
+
+def test_js_eval_still_splices_real_source():
+    src = 'eval("console.log(\'LIVE\')");'
+    result = deobfuscate(src, language="js")
+    assert "console.log" in result.text
+    assert "LIVE" in result.text
+    assert "eval" not in result.text
+
+
+def test_js_invalid_eval_does_not_block_sibling_folds():
+    src = 'eval("616c65727428274c4956452729"); var y = "a"+"b";'
+    result = deobfuscate(src, language="js")
+    assert '"ab"' in result.text
+    assert "alert" not in result.text
+
+
+def test_php_eval_does_not_hex_decode_source():
+    src = '<?php eval("6563686f20274c495645273b");'
+    result = deobfuscate(src, language="php")
+    assert "LIVE" not in result.text
+    assert "6563686f20274c495645273b" in result.text
+
+
 def test_eval_dumps_are_separate_layers():
     original = "<?php eval($x);"
     dump1 = '<?php file_get_contents("http://first.example/a");'
