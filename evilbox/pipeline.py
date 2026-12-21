@@ -158,6 +158,14 @@ def deobfuscate(
     for index in range(max(1, max_passes)):
         unwrapped, unwrap_warnings = unwrap_source(text, lang)
         warnings.extend(unwrap_warnings)
+        # Hex / percent wrappers hide PHP tags, so auto-detect can lock onto JS
+        # before the real source is recovered. Re-read the language from the
+        # unwrapped text unless the caller forced js or php.
+        if language not in {"js", "php"}:
+            detected = detect_language(unwrapped, lang="auto")
+            if detected != lang:
+                lang = detected
+                parse = parse_js if lang == "js" else parse_php
         if lang == "php":
             transformed, pass_warnings = transform_php(
                 unwrapped, php_version=php_version, path=path, original=original

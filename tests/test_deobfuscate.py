@@ -309,3 +309,25 @@ def test_fixture_php_eval_base64():
     assert result.language == "php"
     assert "echo" in result.text
     assert "hi" in result.text
+
+
+def test_auto_detects_php_after_hex_unwrap():
+    inner = '<?php echo "LIVE"; eval(base64_decode("ZWNobyAnUEFZTE9BRCc7"));'
+    packed = inner.encode("ascii").hex()
+    result = deobfuscate(packed, language="auto")
+    assert result.language == "php"
+    assert "PAYLOAD" in result.text
+    assert "eval" not in result.text
+    assert "< ? php" not in result.text
+    forced = deobfuscate(packed, language="js")
+    assert forced.language == "js"
+
+
+def test_auto_detects_php_after_percent_unwrap():
+    inner = '<?php echo "LIVE"; eval(base64_decode("ZWNobyAnUEFZTE9BRCc7"));'
+    packed = "".join(f"%{ord(ch):02X}" for ch in inner)
+    result = deobfuscate(packed, language="auto")
+    assert result.language == "php"
+    assert "PAYLOAD" in result.text
+    assert "eval" not in result.text
+    assert "< ? php" not in result.text
