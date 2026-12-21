@@ -10,6 +10,17 @@ def test_cli_js_stdout(tmp_path, capsys):
     assert "ab" in out
 
 
+def test_cli_auto_hex_php_without_php_suffix(tmp_path, capsys):
+    inner = '<?php echo "LIVE"; eval(base64_decode("ZWNobyAnUEFZTE9BRCc7"));'
+    src = tmp_path / "packed.txt"
+    src.write_text(inner.encode("ascii").hex(), encoding="ascii")
+    assert main([str(src), "--lang", "auto"]) == 0
+    out = capsys.readouterr().out
+    assert "PAYLOAD" in out
+    assert "eval" not in out
+    assert "< ? php" not in out
+
+
 def test_cli_output_file(tmp_path):
     src = tmp_path / "packed.php"
     src.write_text("<?php echo 1+2;", encoding="utf-8")

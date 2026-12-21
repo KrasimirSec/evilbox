@@ -190,7 +190,7 @@ def _main(argv: list[str] | None = None) -> int:
         return _run_sandbox(args, source, path)
 
     result = deobfuscate(
-        source, language=lang, path=path, max_passes=args.max_passes, php_version=args.php_version
+        source, language=args.lang, path=path, max_passes=args.max_passes, php_version=args.php_version
     )
     return _emit(args, result, path)
 
