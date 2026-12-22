@@ -52,6 +52,52 @@ def test_js_rename_junk():
     assert "v0" in result.text
 
 
+def test_js_rename_junk_keeps_existing_binding_and_property_keys():
+    collision = """
+var _0xabcd12 = "LIVE_PAYLOAD";
+var v0 = "DECOY_PAYLOAD";
+console.log(_0xabcd12);
+"""
+    result = deobfuscate(collision, language="js")
+    compact = result.text.replace(" ", "").replace("\n", "")
+    assert 'v0="DECOY_PAYLOAD"' in compact
+    assert "console.log(v0)" not in compact
+    assert "LIVE_PAYLOAD" in result.text
+
+    keyed = """
+var o = {"_0xabc123": "LIVE_PAYLOAD"};
+console.log(o._0xabc123);
+"""
+    result = deobfuscate(keyed, language="js")
+    assert "LIVE_PAYLOAD" in result.text
+    assert "o.v0" not in result.text.replace(" ", "")
+    assert "undefined" not in result.text
+
+    destructure = """
+const obj = {_0xabc123: "LIVE_PAYLOAD"};
+const {_0xabc123} = obj;
+console.log(_0xabc123);
+"""
+    result = deobfuscate(destructure, language="js")
+    compact = result.text.replace(" ", "").replace("\n", "")
+    assert '_0xabc123:"LIVE_PAYLOAD"' in compact
+    assert "_0xabc123:v0" in compact
+    assert "console.log(v0)" in compact
+
+
+def test_php_rename_junk_keeps_existing_binding():
+    src = """<?php
+$O0O0 = "LIVE_PAYLOAD";
+$v0 = "DECOY_PAYLOAD";
+echo $O0O0;
+"""
+    result = deobfuscate(src, language="php")
+    compact = result.text.replace(" ", "").replace("\n", "")
+    assert "$v0='DECOY_PAYLOAD'" in compact
+    assert "echo$v0;" not in compact
+    assert "LIVE_PAYLOAD" in result.text
+
+
 def test_php_eval_base64():
     inner = 'echo "hi";'
     b64 = base64.b64encode(inner.encode()).decode()

@@ -1321,26 +1321,87 @@ def _eval_method(recv: Value, prop: str, values: list[Value]) -> Value | None:
     return None
 
 
+_JS_NAME_NODES = {
+    "identifier",
+    "property_identifier",
+    "shorthand_property_identifier",
+    "shorthand_property_identifier_pattern",
+}
+
+
+def _js_junk_name(name: str) -> bool:
+    if name in JS_RESERVED:
+        return False
+    return bool(
+        JS_JUNK_RE.match(name)
+        or (JS_HEX_NAME_RE.match(name) and name.lower().startswith("_0x"))
+        or JS_LOOKALIKE_RE.match(name)
+        or any(ord(ch) > 127 for ch in name)
+    )
+
+
+def _specifier_identifiers(node) -> list:
+    return [child for child in node.named_children if child.type == "identifier"]
+
+
 def _rename_junk(source: str) -> str:
+    """Rename obfuscated bindings without changing keys, exports, or existing names."""
     tree = parse_js(source)
-    mapping: dict[str, str] = {}
-    order = 0
-    replacements: list[tuple[int, int, str]] = []
+    used: set[str] = set()
+    junk: list[str] = []
+    seen_junk: set[str] = set()
     for node in walk(tree.root_node):
-        if node.type not in {"identifier", "property_identifier", "shorthand_property_identifier"}:
+        if node.type not in _JS_NAME_NODES:
             continue
         name = node_text(source, node)
-        if name in JS_RESERVED:
+        used.add(name)
+        if node.type == "property_identifier" or not _js_junk_name(name) or name in seen_junk:
             continue
-        if not (
-            JS_JUNK_RE.match(name)
-            or (JS_HEX_NAME_RE.match(name) and name.lower().startswith("_0x"))
-            or JS_LOOKALIKE_RE.match(name)
-            or any(ord(ch) > 127 for ch in name)
-        ):
-            continue
-        if name not in mapping:
-            mapping[name] = f"v{order}"
+        seen_junk.add(name)
+        junk.append(name)
+
+    mapping: dict[str, str] = {}
+    order = 0
+    for name in junk:
+        while True:
+            candidate = f"v{order}"
             order += 1
+            if candidate not in used and candidate not in JS_RESERVED:
+                mapping[name] = candidate
+                used.add(candidate)
+                break
+
+    replacements: list[tuple[int, int, str]] = []
+    for node in walk(tree.root_node):
+        if node.type == "shorthand_property_identifier":
+            name = node_text(source, node)
+            if name in mapping:
+                replacements.append((node.start_byte, node.end_byte, f"{name}: {mapping[name]}"))
+            continue
+        if node.type == "shorthand_property_identifier_pattern":
+            name = node_text(source, node)
+            if name in mapping:
+                replacements.append((node.start_byte, node.end_byte, f"{name}: {mapping[name]}"))
+            continue
+        if node.type != "identifier":
+            continue
+        name = node_text(source, node)
+        if name not in mapping:
+            continue
+        parent = node.parent
+        if parent is not None and parent.type == "import_specifier":
+            ids = _specifier_identifiers(parent)
+            if len(ids) == 1 and node.start_byte == ids[0].start_byte:
+                replacements.append((parent.start_byte, parent.end_byte, f"{name} as {mapping[name]}"))
+            elif len(ids) == 2 and node.start_byte == ids[1].start_byte:
+                replacements.append((node.start_byte, node.end_byte, mapping[name]))
+            continue
+        if parent is not None and parent.type == "export_specifier":
+            ids = _specifier_identifiers(parent)
+            if len(ids) == 1 and node.start_byte == ids[0].start_byte:
+                replacements.append((parent.start_byte, parent.end_byte, f"{mapping[name]} as {name}"))
+            elif len(ids) == 2 and node.start_byte == ids[0].start_byte:
+                replacements.append((node.start_byte, node.end_byte, mapping[name]))
+            continue
         replacements.append((node.start_byte, node.end_byte, mapping[name]))
     return apply_replacements(source, replacements)
