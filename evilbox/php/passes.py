@@ -1995,28 +1995,49 @@ def _eval_eval(node, source: str, env: FoldEnv | None = None) -> Value | None:
     return None
 
 
+def _php_junk_name(name: str) -> bool:
+    if name in PHP_SUPERGLOBALS:
+        return False
+    return bool(
+        PHP_JUNK_RE.match(name)
+        or PHP_HEX_VAR_RE.match(name)
+        or PHP_LOOKALIKE_RE.match(name)
+        or PHP_UNDERSCORES_RE.match(name)
+        or any(ord(ch) > 127 for ch in name)
+    )
+
+
 def _rename_junk(source: str) -> str:
+    """Rename obfuscated variables onto names the sample does not already use."""
     tree = parse_php(source)
-    mapping: dict[str, str] = {}
-    order = 0
-    replacements: list[tuple[int, int, str]] = []
+    used: set[str] = set()
+    junk: list[str] = []
+    seen_junk: set[str] = set()
+    nodes = []
     for node in walk(tree.root_node):
         if node.type != "variable_name":
             continue
         raw = node_text(source, node)
         name = raw[1:] if raw.startswith("$") else raw
-        if name in PHP_SUPERGLOBALS:
-            continue
-        if not (
-            PHP_JUNK_RE.match(name)
-            or PHP_HEX_VAR_RE.match(name)
-            or PHP_LOOKALIKE_RE.match(name)
-            or PHP_UNDERSCORES_RE.match(name)
-            or any(ord(ch) > 127 for ch in name)
-        ):
-            continue
-        if name not in mapping:
-            mapping[name] = f"v{order}"
+        used.add(name)
+        nodes.append((node, name))
+        if _php_junk_name(name) and name not in seen_junk:
+            seen_junk.add(name)
+            junk.append(name)
+
+    mapping: dict[str, str] = {}
+    order = 0
+    for name in junk:
+        while True:
+            candidate = f"v{order}"
             order += 1
-        replacements.append((node.start_byte, node.end_byte, "$" + mapping[name]))
+            if candidate not in used:
+                mapping[name] = candidate
+                used.add(candidate)
+                break
+
+    replacements: list[tuple[int, int, str]] = []
+    for node, name in nodes:
+        if name in mapping:
+            replacements.append((node.start_byte, node.end_byte, "$" + mapping[name]))
     return apply_replacements(source, replacements)
