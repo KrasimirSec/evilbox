@@ -1897,23 +1897,15 @@ def _preg_eval_modifier(pattern: str) -> bool:
     return "e" in pattern[end + 1 :].lower()
 
 
-def _looks_like_php_source(text: str) -> bool:
-    return looks_like_php_source(text)
-
-
 def _eval_include(node, source: str, env: FoldEnv | None) -> Value | None:
-    inner = node.named_children[0] if node.named_children else None
-    if inner is None:
-        return None
-    val = const_eval(inner, source, env)
-    if val is None:
-        return None
-    text = val.py
-    if isinstance(text, bytes):
-        text = bytes_to_text(text) or text.decode("latin-1")
-    if not isinstance(text, str) or not _looks_like_php_source(text):
-        return None
-    return Value(text, splice_raw=True)
+    """include/require open a file. The path is never executed as PHP source.
+
+    A decoded filename such as `<?php echo "PAYLOAD";` is still a filename.
+    PHP warns that the file is missing and continues; splicing that string
+    would invent a payload the interpreter does not run.
+    """
+    del node, source, env
+    return None
 
 
 def _eval_subscript(node, source: str, env: FoldEnv | None) -> Value | None:

@@ -32,7 +32,28 @@ def test_php_include_decoded():
     b64 = base64.b64encode(inner.encode()).decode()
     src = f"<?php include(base64_decode('{b64}'));"
     result = deobfuscate(src, language="php")
-    assert "inc" in result.text
+    # PHP include treats the decoded value as a filename, not as source.
+    compact = result.text.replace(" ", "").replace("\n", "")
+    assert compact.startswith("<?phpinclude")
+    assert "echo\"inc\"" in compact
+
+
+def test_php_include_php_looking_filename_is_not_spliced():
+    src = "<?php include '<?php echo \"PAYLOAD\";'; echo 'DECOY';"
+    result = deobfuscate(src, language="php")
+    assert "include" in result.text
+    assert "DECOY" in result.text
+    compact = result.text.replace(" ", "").replace("\n", "")
+    assert "include'" in compact or 'include"' in compact
+
+
+def test_php_require_php_looking_filename_is_not_spliced():
+    src = "<?php require '<?php system(\"id\");'; echo 'safe';"
+    result = deobfuscate(src, language="php")
+    assert "require" in result.text
+    assert "safe" in result.text
+    compact = result.text.replace(" ", "").replace("\n", "")
+    assert "require'" in compact or 'require"' in compact
 
 
 def test_php_preg_replace_e():
