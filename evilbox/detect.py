@@ -18,7 +18,7 @@ def detect_language(source: str, path: str | None = None, lang: str = "auto") ->
     stripped = source.lstrip()
     if stripped.startswith("<?php") or stripped.startswith("<?=") or stripped.startswith("<? "):
         return "php"
-    if "<?php" in source[:400]:
+    if "<?php" in source or "<?=" in source:
         return "php"
     sample = source[:800]
     if "$" in sample and ("function " in sample or "->" in sample or "=>" in sample):

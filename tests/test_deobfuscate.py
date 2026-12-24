@@ -63,6 +63,34 @@ def test_php_eval_base64():
     assert "eval" not in result.text
 
 
+def test_php_eval_base64_after_long_html_prefix():
+    inner = 'echo "LIVE_PAYLOAD";'
+    b64 = base64.b64encode(inner.encode()).decode()
+    header = (
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><title>"
+        + ("A" * 220)
+        + "</title>"
+        + "<script>var x=1; var y=2;</script>"
+        + "</head><body>\n"
+    )
+    src = header + f"<?php eval(base64_decode('{b64}')); ?>\n</body></html>\n"
+    result = deobfuscate(src, language="php")
+    assert "LIVE_PAYLOAD" in result.text
+    assert "base64_decode" not in result.text
+    assert "eval" not in result.text
+    assert "var x=1; var y=2;" in result.text
+    assert result.parse_ok
+
+
+def test_php_tagless_string_keeps_embedded_open_tag():
+    inner = 'echo "hi";'
+    b64 = base64.b64encode(inner.encode()).decode()
+    src = f"$code = \"<?php eval(base64_decode('{b64}'));\"; echo $code;"
+    result = deobfuscate(src, language="php")
+    assert "eval(base64_decode" in result.text
+    assert "$code" in result.text
+
+
 def _gzinflate_b64(payload: str) -> str:
     compressor = zlib.compressobj(wbits=-15)
     raw = compressor.compress(payload.encode("latin-1")) + compressor.flush()
