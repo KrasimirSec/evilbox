@@ -42,7 +42,9 @@ def parse_js(source: str):
 def parse_php(source: str):
     from evilbox.rewrite import source_bytes, source_encoding
 
-    lang = php_language() if "<?" in source[:200] or source.lstrip().startswith("<?") else php_only_language()
+    from evilbox.rewrite import php_uses_mixed_grammar
+
+    lang = php_language() if php_uses_mixed_grammar(source) else php_only_language()
     parser = make_parser(lang)
     encoding = source_encoding(source)
     return parser.parse(source_bytes(source, encoding))

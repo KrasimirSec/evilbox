@@ -91,6 +91,47 @@ def php_open_tag_length(source: str, index: int) -> int | None:
     return 2
 
 
+def php_first_open_tag(source: str) -> int | None:
+    """Index of the first real PHP open tag, or None."""
+    start = 0
+    while True:
+        index = source.find("<?", start)
+        if index < 0:
+            return None
+        if php_open_tag_length(source, index) is not None:
+            return index
+        start = index + 2
+
+
+def _prefix_looks_like_tagless_php(prefix: str) -> bool:
+    sample = prefix.lstrip()
+    if not sample:
+        return False
+    if sample.startswith(("$", "function", "namespace", "declare", "echo", "print", "eval")):
+        return True
+    return "$" in prefix or "function " in prefix or "eval(" in prefix
+
+
+def php_uses_mixed_grammar(source: str) -> bool:
+    """True when the file should be parsed as HTML mixed with PHP tags.
+
+    A `<?` window at the start of the file is not enough: HTML wrappers and
+    comments often push the first open tag past a few hundred characters.
+    Tagless PHP that only stores `<?php` inside a string stays on the PHP-only
+    grammar so that later stage is not treated as live code.
+    """
+    stripped = source.lstrip()
+    if php_open_tag_length(stripped, 0) is not None:
+        return True
+    tag_at = php_first_open_tag(source)
+    if tag_at is None:
+        return False
+    prefix = source[:tag_at]
+    if "<" in prefix:
+        return True
+    return not _prefix_looks_like_tagless_php(prefix)
+
+
 def use_source_encoding(source: str):
     return _ENCODING.set(source_encoding(source))
 
