@@ -137,3 +137,27 @@ def test_eval_dumps_are_separate_layers():
         assert time.perf_counter() - started < 0.5
 
     _run()
+
+
+def test_php_ob_start_chunk_size_is_not_spliced_as_payload():
+    src = """<?php
+ob_start('assert', 'system("id");');
+echo "hello";
+"""
+    result = deobfuscate(src, language="php")
+    compact = result.text.replace(" ", "").replace('"', "'")
+    assert "ob_start('assert','system('id');')" in compact
+    statements = [line.strip() for line in result.text.splitlines() if line.strip()]
+    assert "system('id');" not in statements
+    assert 'system("id");' not in statements
+    assert any(line.startswith("echo") and "hello" in line for line in statements)
+
+
+def test_php_ob_start_does_not_decode_second_argument():
+    src = """<?php
+echo ob_start('base64_decode', 'ZWNobyAiSEkiOw==');
+"""
+    result = deobfuscate(src, language="php")
+    assert "ob_start" in result.text
+    assert 'echo "HI"' not in result.text
+    assert "echo 'HI'" not in result.text
