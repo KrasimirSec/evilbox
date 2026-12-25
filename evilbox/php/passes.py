@@ -1444,11 +1444,10 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
             return None
         name = cb.lstrip("\\").lower()
         values = [item if isinstance(item, Value) else Value(item) for item in items]
-    elif name == "ob_start" and values:
-        cb = as_str(values[0])
-        if cb:
-            name = cb.lstrip("\\").lower()
-            values = values[1:]
+    elif name == "ob_start":
+        # ob_start($callback, $chunk_size) does not invoke $callback with the
+        # remaining arguments. The callback runs later on the output buffer.
+        return None
 
     if name == "base64_decode" and values:
         raw = as_str(values[0])
