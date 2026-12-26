@@ -206,7 +206,7 @@ Still static: no JS/PHP engine. Nested codec expressions fold in one pass when e
 
 **Dynamic execution (static splice when the callback and payload are constants)**
 
-- PHP: `eval`, `assert`, `create_function`, `preg_replace /e`, `call_user_func` / `call_user_func_array`, `register_shutdown_function`, `ob_start`, `array_map` / `array_filter` / `array_walk` / `usort`, variable functions, variable variables (`$$a`), function names stored in arrays
+- PHP: `eval`, `assert`, `create_function`, `preg_replace /e`, `call_user_func` / `call_user_func_array`, `ob_start`, `array_map` / `array_filter` / `array_walk` / `usort`, variable functions, variable variables (`$$a`), function names stored in arrays. `register_shutdown_function` and `register_tick_function` stay packed; they register a callback and do not return its result.
 - JS: `Function` / `new Function`, `setTimeout` / `setInterval` with a string, `eval.call`, computed `window['atob']`. Leftover Dean Edwards / JSFuck / JJEncode / AAEncode and `setTimeout("...")` are reported as unresolved stages. Remote loader URLs (pastebin, GitHub, Telegram, CDN, …) are unresolved stages, not decoded.
 
 **Layout and junk**

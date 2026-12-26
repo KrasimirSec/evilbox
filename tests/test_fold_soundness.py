@@ -137,3 +137,42 @@ def test_eval_dumps_are_separate_layers():
         assert time.perf_counter() - started < 0.5
 
     _run()
+
+
+def test_php_register_shutdown_function_does_not_return_callback_result():
+    src = """<?php
+$x = register_shutdown_function("strrev", "LIVE");
+if ($x === null) { echo "PAYLOAD"; } else { echo "DECOY"; }
+"""
+    result = deobfuscate(src, language="php")
+    compact = result.text.replace(" ", "").replace('"', "'")
+    assert "register_shutdown_function('strrev','LIVE')" in compact
+    assert "$x='EVIL'" not in compact
+    assert "$x=\"EVIL\"" not in result.text.replace(" ", "")
+    # The live branch is the null check. Folding the callback result would keep DECOY.
+    assert "PAYLOAD" in result.text
+    if "DECOY" in result.text:
+        assert "if($x===null)" in compact or "if ($x === null)" in result.text
+
+
+def test_php_register_tick_function_does_not_return_callback_result():
+    src = """<?php
+$x = register_tick_function("strrev", "LIVE");
+if ($x === true) { echo "PAYLOAD"; } else { echo "DECOY"; }
+"""
+    result = deobfuscate(src, language="php")
+    compact = result.text.replace(" ", "").replace('"', "'")
+    assert "register_tick_function('strrev','LIVE')" in compact
+    assert "$x='EVIL'" not in compact
+    assert "PAYLOAD" in result.text
+
+
+def test_php_call_user_func_still_returns_callback_result():
+    src = """<?php
+$x = call_user_func("strrev", "LIVE");
+echo $x;
+"""
+    result = deobfuscate(src, language="php")
+    assert "EVIL" in result.text
+    assert "call_user_func" not in result.text
+
