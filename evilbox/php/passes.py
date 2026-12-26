@@ -1431,12 +1431,16 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
             return bytes_to_text(val.py) or val.py.decode("latin-1")
         return None
 
-    if name in {"call_user_func", "register_shutdown_function", "register_tick_function"} and values:
+    if name == "call_user_func" and values:
         cb = as_str(values[0])
         if not cb:
             return None
         name = cb.lstrip("\\").lower()
         values = values[1:]
+    elif name in {"register_shutdown_function", "register_tick_function"}:
+        # These register a callback for later. They do not invoke it now, and
+        # they do not return the callback result (null / true).
+        return None
     elif name == "call_user_func_array" and len(values) >= 2:
         cb = as_str(values[0])
         items = values[1].py if isinstance(values[1].py, list) else None
