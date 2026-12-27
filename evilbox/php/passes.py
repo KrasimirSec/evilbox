@@ -1786,15 +1786,6 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
             if mapped:
                 return Value(mapped)
 
-    if name in {"array_filter", "array_walk", "usort", "uasort", "uksort"} and len(values) >= 2:
-        cb = (as_str(values[1]) or "").lstrip("\\").lower()
-        items = values[0].py if isinstance(values[0].py, list) else None
-        if cb in {"assert", "eval"} and items:
-            for item in items:
-                raw = as_str(item if isinstance(item, Value) else Value(item))
-                if raw:
-                    return Value(raw, splice_raw=True)
-
     if name in {"file_get_contents", "readfile"} and values:
         target = as_str(values[0])
         if target:

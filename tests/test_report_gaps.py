@@ -50,10 +50,36 @@ def test_keyed_array_function_name():
     assert "keyfn" in result.text
 
 
-def test_usort_assert_payload():
-    src = "<?php usort(array('echo \"usorted\";'), 'assert');"
+def test_usort_assert_does_not_splice_payload():
+    src = (
+        "<?php $a = array('echo \"usorted\";', 'zzz'); "
+        "usort($a, 'assert'); echo 'after-usort';"
+    )
     result = deobfuscate(src, language="php")
-    assert "usorted" in result.text
+    assert "usort" in result.text
+    assert "after-usort" in result.text
+    # The payload stays inside the array. PHP never runs it as a statement.
+    assert 'echo "usorted"' not in result.text.split("usort", 1)[-1]
+
+
+def test_array_walk_and_filter_assert_do_not_splice_payload():
+    walk = deobfuscate(
+        "<?php $a = array('echo \"walked\";'); array_walk($a, 'assert'); echo 'after-walk';",
+        language="php",
+    )
+    assert "array_walk" in walk.text
+    assert "after-walk" in walk.text
+    assert 'echo "walked"' not in walk.text.split("array_walk", 1)[-1]
+
+    filtered = deobfuscate(
+        "<?php array_filter(array('echo \"filtered\";'), 'assert'); echo 'after-filter';",
+        language="php",
+    )
+    assert "array_filter" in filtered.text
+    assert "after-filter" in filtered.text
+    # The payload stays an array element, not a spliced statement.
+    assert filtered.text.count('echo "filtered"') == 1
+    assert "array_filter(array(" in filtered.text.replace(" ", "")
 
 
 def test_sibling_file_payload(tmp_path):
