@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import gzip
 import time
+import zlib
 
 import pytest
 
@@ -137,3 +140,44 @@ def test_eval_dumps_are_separate_layers():
         assert time.perf_counter() - started < 0.5
 
     _run()
+
+
+def _raw_deflate(payload: bytes) -> bytes:
+    compressor = zlib.compressobj(wbits=-15)
+    return compressor.compress(payload) + compressor.flush()
+
+
+def test_php_gzinflate_max_length_does_not_splice_oversized_payload():
+    payload = b'system("id");XXXX'
+    blob = base64.b64encode(_raw_deflate(payload)).decode()
+    src = f"<?php eval(gzinflate(base64_decode('{blob}'), 10));"
+    result = deobfuscate(src, language="php")
+    assert "system" not in result.text
+    assert "gzinflate" in result.text
+
+
+def test_php_gzinflate_max_length_still_folds_when_output_fits():
+    payload = b'echo "fit";'
+    blob = base64.b64encode(_raw_deflate(payload)).decode()
+    src = f"<?php eval(gzinflate(base64_decode('{blob}'), 64));"
+    result = deobfuscate(src, language="php")
+    assert "fit" in result.text
+    assert "gzinflate" not in result.text
+
+
+def test_php_gzuncompress_and_gzdecode_honor_max_length():
+    payload = b'system("id");XXXX'
+    zlib_blob = base64.b64encode(zlib.compress(payload)).decode()
+    gzip_blob = base64.b64encode(gzip.compress(payload)).decode()
+    uncompress = deobfuscate(
+        f"<?php eval(gzuncompress(base64_decode('{zlib_blob}'), 10));",
+        language="php",
+    )
+    decode = deobfuscate(
+        f"<?php eval(gzdecode(base64_decode('{gzip_blob}'), 10));",
+        language="php",
+    )
+    assert "system" not in uncompress.text
+    assert "gzuncompress" in uncompress.text
+    assert "system" not in decode.text
+    assert "gzdecode" in decode.text
