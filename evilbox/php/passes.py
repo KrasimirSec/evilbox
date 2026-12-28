@@ -1461,22 +1461,19 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
         data = as_bytes(values[0])
         if data is None:
             return None
-        out = raw_inflate(data)
-        return Value(out) if out is not None else None
+        return _php_inflate_value(raw_inflate(data), values)
 
     if name == "gzuncompress" and values:
         data = as_bytes(values[0])
         if data is None:
             return None
-        out = zlib_bytes(data)
-        return Value(out) if out is not None else None
+        return _php_inflate_value(zlib_bytes(data), values)
 
     if name == "gzdecode" and values:
         data = as_bytes(values[0])
         if data is None:
             return None
-        out = gzip_bytes(data)
-        return Value(out) if out is not None else None
+        return _php_inflate_value(gzip_bytes(data), values)
 
     if name in {"bzdecompress", "bzinflate"} and values:
         data = as_bytes(values[0])
@@ -1812,6 +1809,19 @@ def _eval_call(node, source: str, env: FoldEnv | None = None) -> Value | None:
     return None
 
 
+def _php_inflate_value(out: bytes | None, values: list[Value]) -> Value | None:
+    """Honor PHP's max_length: oversized output is false, not a truncated string."""
+    if out is None:
+        return None
+    if len(values) >= 2:
+        if not _is_num(values[1].py):
+            return None
+        max_length = int(values[1].py)
+        if max_length < 0 or (max_length > 0 and len(out) > max_length):
+            return None
+    return Value(out)
+
+
 def _eval_named(name: str, values: list[Value], source: str, env: FoldEnv | None) -> Value | None:
     """Apply a known decoder by name to already-evaluated arguments."""
     def as_str(val: Value) -> str | None:
@@ -1842,8 +1852,7 @@ def _eval_named(name: str, values: list[Value], source: str, env: FoldEnv | None
                 data = None
         if data is None:
             return None
-        out = raw_inflate(data)
-        return Value(out) if out is not None else None
+        return _php_inflate_value(raw_inflate(data), values)
     if name == "hex2bin" and values:
         s = as_str(values[0])
         if s is None:
@@ -1874,8 +1883,7 @@ def _eval_named(name: str, values: list[Value], source: str, env: FoldEnv | None
                 data = None
         if data is None:
             return None
-        out = zlib_bytes(data)
-        return Value(out) if out is not None else None
+        return _php_inflate_value(zlib_bytes(data), values)
     if name == "stripslashes" and values:
         s = as_str(values[0])
         return Value(stripslashes(s)) if s is not None else None
